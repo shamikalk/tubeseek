@@ -1,5 +1,7 @@
 <h1 align="center">tubeseek | YouTube Search for Python</h1>
 
+<br>
+
 <div align="center">
   <img src="https://raw.githubusercontent.com/shamikalk/tubeseek/refs/heads/main/assets/tubeseek-logo.png" width="300" height="300px" alt="tubeseek logo">
 </div>
