@@ -446,7 +446,7 @@ Yes — pass `http_client=httpx.Client(proxy="http://...")` (or `httpx.AsyncClie
 **Does it download videos or audio?**
 No. `tubeseek` is a metadata and search library.
 
-## Requirements
+## 📋 Requirements
 
 - Python 3.9+
 - `httpx >= 0.24`
@@ -477,11 +477,13 @@ Contributions are welcome. For major changes, please open an issue first to disc
 
 MIT — see [LICENSE](https://github.com/shamikalk/tubeseek/blob/main/LICENSE).
 
-## Disclaimer
+## ⚠️ Disclaimer
 
 `tubeseek` is an unofficial library and is not affiliated with, endorsed by, or sponsored by YouTube or Google. It is intended for educational and personal use. Please respect YouTube's Terms of Service and applicable laws when using it.
 
-## Contact
+## 📬 Contact
 
-- Maintainer: **MR.Shamika** ([@shamikalk](https://github.com/shamikalk))
-- Issues: [github.com/shamikalk/tubeseek/issues](https://github.com/shamikalk/tubeseek/issues)
+- Maintainer:  [**MR.Shamika**](https://github.com/shamikalk)
+- Issues: [Click](https://github.com/shamikalk/tubeseek/issues)
+
+🧑‍💻 Built with 💖 by Shamika Harshamal
