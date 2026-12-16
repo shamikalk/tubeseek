@@ -17,10 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # macOS runners are capacity-limited and often queue for 15+ minutes, so the
+        # matrix covers Linux (all versions) + Windows (oldest/newest). The package is
+        # pure Python, so this is enough to catch platform issues without flaky CI.
+        os: [ubuntu-24.04, windows-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
         exclude:
-          # Save CI minutes: full matrix only on Linux; smoke-test other OSes on 3.9 + 3.13
+          # Save CI minutes: full matrix on Linux; smoke-test Windows on 3.9 + 3.13
           - os: windows-latest
             python-version: "3.10"
           - os: windows-latest
@@ -28,14 +31,6 @@ jobs:
           - os: windows-latest
             python-version: "3.12"
           - os: windows-latest
-            python-version: "3.14"
-          - os: macos-latest
-            python-version: "3.10"
-          - os: macos-latest
-            python-version: "3.11"
-          - os: macos-latest
-            python-version: "3.12"
-          - os: macos-latest
             python-version: "3.14"
     steps:
       - uses: actions/checkout@v5
