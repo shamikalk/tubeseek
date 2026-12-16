@@ -1,36 +1,44 @@
 <div align="center">
-    <img src="./assets/tubeseek-logo.png" width="450" alt="tubeseek logo">
-    <h1>tubeseek</h1>
+  <img src="https://raw.githubusercontent.com/shamikalk/tubeseek/main/assets/tubeseek-logo.png" width="260" alt="tubeseek logo">
 </div>
 
-**Search YouTube without an API key.** Videos, channels, playlists, Shorts, suggestions, related videos and more — from Python, with an optional official Data API v3 backend when you have a key.
+<h1 align="center">tubeseek</h1>
 
-[![PyPI version](https://img.shields.io/pypi/v/tubeseek.svg)](https://pypi.org/project/tubeseek/)
-[![Python versions](https://img.shields.io/pypi/pyversions/tubeseek.svg)](https://pypi.org/project/tubeseek/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/shamikalk/tubeseek/actions/workflows/ci.yml/badge.svg)](https://github.com/shamikalk/tubeseek/actions/workflows/ci.yml)
+<p align="center">
+  <strong>Search YouTube without an API key.</strong><br>
+  Videos, channels, playlists, Shorts, suggestions and related videos — from Python.
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/tubeseek/"><img src="https://img.shields.io/pypi/v/tubeseek.svg" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/tubeseek/"><img src="https://img.shields.io/pypi/pyversions/tubeseek.svg" alt="Python versions"></a>
+  <a href="https://github.com/shamikalk/tubeseek/actions/workflows/ci.yml"><img src="https://github.com/shamikalk/tubeseek/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/shamikalk/tubeseek/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#api-reference">API reference</a> ·
+  <a href="#models">Models</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="#development">Development</a>
+</p>
 
 ---
 
 ## Features
 
-- **No API key required** — talks to YouTube's public web (Innertube) endpoints by default.
+- **No API key required** — uses YouTube's public web (Innertube) endpoints by default.
 - **Optional Data API v3 backend** — pass `api_key="..."` to use the official API for search, videos, channels, playlists and trending.
-- **Everything you need to search YouTube**
-  - `search()` with filters: type, sort, upload date, duration and features (HD, 4K, subtitles, live, HDR, …)
-  - `search_videos()`, `search_channels()`, `search_playlists()`
-  - `video()` — full details: description, keywords, exact dates, views, likes, category
-  - `related()` — related videos
-  - `channel()`, `channel_videos()`, `channel_shorts()`, `channel_playlists()`
-  - `playlist()` — playlist metadata and paginated videos
-  - `suggest()` — autocomplete suggestions
-  - `trending()` — most popular videos (Data API backend only)
-- **Sync and async** — `TubeSeek` and `AsyncTubeSeek` with the same methods and models.
-- **Pagination built in** — every list result supports `next_page()`, `has_more`, `collect(limit=...)` or an automatic `limit=`.
-- **Typed** — full type hints, ships `py.typed`.
-- **Only one dependency** — [`httpx`](https://www.python-httpx.org/). No regex scraping of HTML, no Selenium, no headless browser.
-- **Clean errors** — a small, documented exception hierarchy instead of raw HTTP errors.
-- **Sync + async, Python 3.9+**.
+- **Full search** — filter by type, sort order, upload date, duration and features (HD, 4K, subtitles, live, HDR and more).
+- **Rich metadata** — video descriptions, keywords, exact dates, view and like counts, channel details and playlist contents.
+- **Shorts, suggestions and related videos** — everything the YouTube UI offers, available as Python objects.
+- **Sync and async** — `TubeSeek` and `AsyncTubeSeek` share the same methods, arguments and models.
+- **Pagination built in** — `next_page()`, `has_more`, `collect(limit=...)` or an automatic `limit=`.
+- **Typed and lightweight** — full type hints, ships `py.typed`, and depends only on [`httpx`](https://www.python-httpx.org/).
+- **Clean errors** — a small, documented exception hierarchy instead of raw HTTP failures.
 
 ## Installation
 
@@ -38,34 +46,30 @@
 pip install tubeseek
 ```
 
-With development tools (pytest, build, twine):
+With development tools (pytest, build, twine, ruff):
 
 ```bash
 pip install "tubeseek[dev]"
 ```
+
+Requires **Python 3.9 or newer**.
 
 ## Quick start
 
 ```python
 from tubeseek import TubeSeek
 
-yt = TubeSeek()  # no API key needed
-results = yt.search("lofi hip hop", limit=10)
-
-for video in results.videos:
-    print(video.title, "—", video.channel_title, "—", video.duration_text, "—", video.url)
-
-print(len(results.shorts), "Shorts,", len(results.channels), "channels,", len(results.playlists), "playlists")
-```
-
-`TubeSeek` holds an `httpx.Client`, so use it as a context manager (or call `close()`) to release connections:
-
-```python
 with TubeSeek() as yt:
-    results = yt.search("python tutorial", date="month", duration="long", limit=20)
+    results = yt.search("lofi hip hop", limit=10)
+
+    for video in results.videos:
+        print(video.title, "—", video.channel_title, "—", video.duration_text)
+        print(video.url)
 ```
 
-All clients accept:
+`TubeSeek` holds an `httpx.Client`, so use it as a context manager (or call `close()`) to release connections.
+
+The client accepts the following arguments:
 
 | Argument | Default | Description |
 | --- | --- | --- |
@@ -79,6 +83,23 @@ All clients accept:
 | `user_agent` | Chrome UA | Override the `User-Agent` header. |
 | `http_client` | `None` | Custom `httpx.Client` (or `httpx.AsyncClient`) — useful for proxies and tests. |
 
+### Async
+
+```python
+import asyncio
+from tubeseek import AsyncTubeSeek
+
+
+async def main():
+    async with AsyncTubeSeek() as yt:
+        results = await yt.search("lofi hip hop", limit=10)
+        for video in results.videos:
+            print(video.title, video.url)
+
+
+asyncio.run(main())
+```
+
 ## Usage
 
 ### Search
@@ -86,38 +107,37 @@ All clients accept:
 ```python
 from tubeseek import TubeSeek
 
-yt = TubeSeek(language="en", region="US")
+with TubeSeek(language="en", region="US") as yt:
+    # First page (~20 results); call .next_page() for more.
+    page = yt.search("lofi hip hop")
+    print(page.has_more)
+    more = page.next_page()          # SearchResults or None
 
-# First page (~20 results); call .next_page() for more.
-page = yt.search("lofi hip hop")
-print(page.has_more)
-more = page.next_page()          # SearchResults or None
+    # Automatically paginate up to N results.
+    top = yt.search("lofi hip hop", limit=50)
+    for video in top.videos:         # regular videos (Shorts are in .shorts)
+        print(video.title, video.views, video.published_text)
 
-# Automatically paginate up to N results.
-top = yt.search("lofi hip hop", limit=50)
-for video in top.videos:         # regular videos (Shorts are in .shorts)
-    print(video.title, video.views, video.published_text)
+    # Collect everything from an existing page.
+    everything = page.collect(limit=100)   # list of Video / Channel / Playlist
 
-# Collect everything from an existing page.
-everything = page.collect(limit=100)   # list of Video / Channel / Playlist
+    # Dedicated helpers
+    videos = yt.search_videos("python tutorial", sort="popularity", limit=5)
+    channels = yt.search_channels("lofi girl", limit=3)
+    playlists = yt.search_playlists("lofi", limit=3)
 
-# Dedicated helpers
-videos = yt.search_videos("python tutorial", sort="popularity", limit=5)
-channels = yt.search_channels("lofi girl", limit=3)
-playlists = yt.search_playlists("lofi", limit=3)
-
-# Mixed results: iterate directly or use typed accessors.
-for item in yt.search("rust programming", limit=10):
-    print(type(item).__name__, item.title)
+    # Mixed results: iterate directly or use typed accessors.
+    for item in yt.search("rust programming", limit=10):
+        print(type(item).__name__, item.title)
 ```
 
-#### Search filters
+### Search filters
 
 ```python
 yt.search(
     "python tutorial",
     type="video",          # "all", "video", "channel", "playlist", "movie", "shorts"
-    sort="popularity",     # "relevance", "popularity" (aliases: popular, views, view_count)
+    sort="popularity",     # "relevance", "popularity"
     date="month",          # "hour", "today", "week", "month", "year"
     duration="long",       # "short" (<3 min), "medium" (3–20 min), "long" (>20 min)
     features=["hd", "subtitles", "4k"],   # a single string or an iterable
@@ -134,7 +154,7 @@ yt.search(
 | `duration` | `short`, `medium`, `long` (aliases: `under_3`, `under_3_minutes`, `3_20`, `3_to_20`, `over_20`, `over_20_minutes`) |
 | `features` | `hd`, `4k` (alias `uhd`, `four_k`), `subtitles` (alias `cc`, `closed_captions`), `creative_commons`, `3d`, `live`, `purchased`, `360`, `location`, `hdr`, `vr180` |
 
-> **Note:** YouTube removed the *upload date* sort from web search. `sort="upload_date"`, `sort="date"` and `sort="rating"` raise `InvalidInputError` with a hint to use the `date=` filter instead.
+> **Note:** YouTube removed the upload-date sort from web search. `sort="upload_date"`, `sort="date"` and `sort="rating"` raise `InvalidInputError` with a hint to use the `date=` filter instead.
 
 ### Videos
 
@@ -144,17 +164,17 @@ video = yt.video("https://www.youtube.com/watch?v=QHGrpDSp-1Y")
 
 print(video.title)
 print(video.channel_title, video.channel_id)
-print(video.duration, video.duration_text)      # 213, "3:33"
-print(video.views, video.views_text)            # 1847246768, "1.8B views"
+print(video.duration, video.duration_text)      # e.g. 213, "3:33"
+print(video.views, video.views_text)            # e.g. 1847246768, "1.8B views"
 print(video.published_at)                       # exact datetime when available
-print(video.published_text)                     # "17 years ago"
+print(video.published_text)                     # e.g. "17 years ago"
 print(video.like_count, video.keywords, video.category)
 print(video.description)
 print(video.thumbnail_url)
 print(video.is_live, video.is_short, video.is_upcoming)
 ```
 
-A `Video` exposes `url` (watch URL), `short_url` (`youtu.be/ID`), `embed_url`, `shorts_url`, `duration_text`, `thumbnail` / `thumbnail_url`, `to_dict()` and more. See [Models](#models).
+A `Video` exposes `url`, `short_url`, `embed_url`, `shorts_url`, `duration_text`, `thumbnail`, `thumbnail_url`, `to_dict()` and more. See [Models](#models).
 
 ### Related videos
 
@@ -168,7 +188,7 @@ page = yt.related("QHGrpDSp-1Y", include_shorts=True)
 
 ### Channels
 
-`channel` / `channel_videos` / `channel_shorts` / `channel_playlists` accept:
+`channel`, `channel_videos`, `channel_shorts` and `channel_playlists` accept:
 
 - a channel id (`UC...`)
 - a handle (`@LofiGirl`)
@@ -224,13 +244,14 @@ YouTube retired the keyless Trending feed, so `trending()` requires the official
 
 ```python
 yt = TubeSeek(api_key="YOUR_API_KEY", region="LK")
+
 for video in yt.trending(limit=20):
     print(video.title, video.channel_title, video.views)
 
 yt.trending()  # without a key -> BackendNotSupportedError
 ```
 
-### Async
+### Async in depth
 
 `AsyncTubeSeek` mirrors `TubeSeek` — same methods, same arguments, same models — just `await` everything.
 
@@ -242,12 +263,10 @@ from tubeseek import AsyncTubeSeek
 async def main():
     async with AsyncTubeSeek() as yt:
         results = await yt.search("lofi hip hop", limit=10)
-        for video in results.videos:
-            print(video.title, video.url)
 
         # Pages are awaitable too
         page = await yt.search("lofi hip hop")
-        more = await page.next_page()          # AsyncSearchResults or None
+        more = await page.next_page()            # AsyncSearchResults or None
         everything = await page.collect(limit=60)
 
         video = await yt.video("QHGrpDSp-1Y")
@@ -259,7 +278,7 @@ async def main():
         suggestions = await yt.suggest("lofi")
 
         # Run independent requests concurrently
-        v, c, s = await asyncio.gather(
+        video, channel, suggestions = await asyncio.gather(
             yt.video("QHGrpDSp-1Y"),
             yt.channel("@LofiGirl"),
             yt.suggest("lofi"),
@@ -289,7 +308,7 @@ playlist = yt.playlist("PLD4WCKZfeUfs", limit=50)
 trending = yt.trending(region="US", limit=20)
 ```
 
-Differences you should know about:
+Things to know:
 
 - `search()` supports `type`, `sort`, `date`, `duration` and a subset of `features` (`live`, `hd`/`4k`); unsupported feature filters are ignored by the API. Results are filtered client-side for consistency where possible.
 - `enrich=True` (default) fetches durations, exact view counts, likes and keywords for videos with one cheap `videos.list` call.
@@ -297,9 +316,9 @@ Differences you should know about:
 - `trending()` only works on this backend.
 - Quota, invalid key and rate limit errors are mapped to `QuotaExceededError`, `InvalidAPIKeyError` and `RateLimitError`.
 
-To force the keyless backend even when you have a key (e.g. to avoid quota), use `TubeSeek(api_key="...", backend="innertube")`.
+To force the keyless backend even when you have a key (for example, to avoid quota), use `TubeSeek(api_key="...", backend="innertube")`.
 
-### Errors
+### Error handling
 
 Every exception inherits from `TubeSeekError`:
 
@@ -320,25 +339,49 @@ TubeSeekError
 ```
 
 ```python
-from tubeseek import TubeSeek, NotFoundError, RateLimitError, TubeSeekError
+from tubeseek import NotFoundError, RateLimitError, TubeSeekError
 
 try:
     video = yt.video("QHGrpDSp-1Y")
+except NotFoundError as exc:
+    print("Video not found:", exc)
+except RateLimitError:
+    print("Rate limited — try again later")
 except TubeSeekError as exc:
     print(type(exc).__name__, exc)
 ```
 
 Transient failures (HTTP 429/5xx and network errors) are retried with exponential backoff up to `max_retries` times before an error is raised.
 
-### Models
+## API reference
+
+### `TubeSeek` / `AsyncTubeSeek`
+
+| Method | Description |
+| --- | --- |
+| `search(query, *, type="all", sort="relevance", date=None, duration=None, features=None, limit=None, include_shorts=True, enrich=True)` | Search YouTube. Returns `SearchResults` with `.videos`, `.shorts`, `.channels` and `.playlists`. |
+| `search_videos(query, **filters)` | Search only videos. |
+| `search_channels(query, *, limit=None)` | Search only channels. |
+| `search_playlists(query, *, limit=None)` | Search only playlists. |
+| `video(video)` | Full details for a video id or URL. |
+| `related(video, *, limit=None, include_shorts=False)` | Related videos as `Page[Video]`. |
+| `channel(channel)` | Channel by id, handle, URL or name. |
+| `channel_videos(channel, *, limit=None)` | Uploaded videos as `Page[Video]`. |
+| `channel_shorts(channel, *, limit=None)` | Uploaded Shorts as `Page[Video]`. |
+| `channel_playlists(channel, *, limit=None)` | Public playlists as `Page[Playlist]`. |
+| `playlist(playlist, *, limit=None, enrich=True)` | Playlist metadata and videos. |
+| `suggest(query, *, language=None, region=None)` | Autocomplete suggestions as a list of strings. |
+| `trending(region=None, *, limit=None)` | Trending videos — Data API backend only. |
+
+## Models
 
 | Model | Key fields |
 | --- | --- |
-| `Video` | `id`, `title`, `channel` (`Channel`), `thumbnails`, `duration` (seconds), `duration_text`, `views`, `views_text`, `published_text`, `published_at` (datetime), `description`, `is_live`, `is_upcoming`, `is_short`, `badges`, `keywords`, `category`, `like_count`, `playlist_id`, `index`, `url`, `short_url`, `embed_url`, `shorts_url`, `thumbnail`, `thumbnail_url`, `channel_id`, `channel_title` |
+| `Video` | `id`, `title`, `channel`, `thumbnails`, `duration`, `duration_text`, `views`, `views_text`, `published_text`, `published_at`, `description`, `is_live`, `is_upcoming`, `is_short`, `badges`, `keywords`, `category`, `like_count`, `playlist_id`, `index`, `url`, `short_url`, `embed_url`, `shorts_url`, `thumbnail`, `thumbnail_url`, `channel_id`, `channel_title` |
 | `Channel` | `id`, `title`, `handle`, `thumbnails`, `description`, `subscribers`, `subscribers_text`, `video_count`, `video_count_text`, `verified`, `url`, `handle_url`, `thumbnail`, `thumbnail_url` |
 | `Playlist` | `id`, `title`, `channel`, `thumbnails`, `video_count`, `video_count_text`, `views`, `views_text`, `updated_text`, `description`, `videos`, `has_more`, `next_page()`, `url`, `channel_id`, `channel_title`, `thumbnail_url` |
 | `Thumbnail` | `url`, `width`, `height` |
-| `Page` / `AsyncPage` | list-like over `items`; `continuation`, `estimated`, `has_more`, `next_page()`, `collect()` |
+| `Page` / `AsyncPage` | List-like over `items`; `continuation`, `estimated`, `has_more`, `next_page()`, `collect()` |
 | `SearchResults` / `AsyncSearchResults` | `Page` with `.videos`, `.shorts`, `.channels`, `.playlists` |
 
 - Pages behave like lists: `len(page)`, `page[0]`, `for item in page`.
@@ -357,15 +400,15 @@ from tubeseek import (
     format_duration,
 )
 
-extract_video_id("https://youtu.be/QHGrpDSp-1Y")              # 'QHGrpDSp-1Y'
-extract_playlist_id("https://www.youtube.com/playlist?list=PL...")  # 'PL...'
-parse_channel_ref("@LofiGirl")                                 # ('handle', '@LofiGirl')
-parse_count("1.2M views")                                      # 1200000
-parse_duration("1:05:48")                                      # 3948
-format_duration(3948)                                          # '1:05:48'
+extract_video_id("https://youtu.be/QHGrpDSp-1Y")                      # 'QHGrpDSp-1Y'
+extract_playlist_id("https://www.youtube.com/playlist?list=PL...")    # 'PL...'
+parse_channel_ref("@LofiGirl")                                        # ('handle', '@LofiGirl')
+parse_count("1.2M views")                                             # 1200000
+parse_duration("1:05:48")                                             # 3948
+format_duration(3948)                                                 # '1:05:48'
 ```
 
-### Backends at a glance
+## Backends at a glance
 
 | Feature | Keyless (`innertube`) | Data API v3 (`dataapi`) |
 | --- | --- | --- |
@@ -399,6 +442,12 @@ Yes — pass `http_client=httpx.Client(proxy="http://...")` (or `httpx.AsyncClie
 **Does it download videos or audio?**
 No. `tubeseek` is a metadata and search library.
 
+## Requirements
+
+- Python 3.9+
+- `httpx >= 0.24`
+- A YouTube Data API v3 key only if you want the `dataapi` backend
+
 ## Development
 
 ```bash
@@ -408,8 +457,27 @@ pip install -e ".[dev]"
 pytest
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+The test suite is fully offline (341 tests) and uses mocked YouTube responses, so no network access is needed. See [CONTRIBUTING.md](https://github.com/shamikalk/tubeseek/blob/main/CONTRIBUTING.md) for the project layout and guidelines.
+
+## Contributing
+
+Contributions are welcome. For major changes, please open an issue first to discuss what you would like to change.
+
+1. Fork the repository.
+2. Create a feature branch: `git checkout -b feature/my-feature`.
+3. Add tests for your changes and run `pytest`.
+4. Commit your changes.
+5. Open a pull request.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/shamikalk/tubeseek/blob/main/LICENSE).
+
+## Disclaimer
+
+`tubeseek` is an unofficial library and is not affiliated with, endorsed by, or sponsored by YouTube or Google. It is intended for educational and personal use. Please respect YouTube's Terms of Service and applicable laws when using it.
+
+## Contact
+
+- Maintainer: **MR.Shamika** ([@shamikalk](https://github.com/shamikalk))
+- Issues: [github.com/shamikalk/tubeseek/issues](https://github.com/shamikalk/tubeseek/issues)
