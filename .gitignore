@@ -40,5 +40,3 @@ Thumbs.db
 # Local secrets
 .env
 *.pem
-
-PUBLISHING.md
