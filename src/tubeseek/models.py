@@ -1,0 +1,397 @@
+"""Data models returned by tubeseek."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, fields, is_dataclass
+from datetime import datetime
+from typing import Any, Callable, Generic, Iterator, List, Optional, TypeVar, Union
+
+from .utils import format_duration
+
+T = TypeVar("T")
+
+
+def _to_jsonable(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return {
+            f.name: _to_jsonable(getattr(value, f.name))
+            for f in fields(value)
+            if not f.name.startswith("_")
+            and f.name != "raw"
+            and getattr(value, f.name) is not None
+            and not callable(getattr(value, f.name))
+        }
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {
+            k: _to_jsonable(v)
+            for k, v in value.items()
+            if not str(k).startswith("_") and not callable(v)
+        }
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(v) for v in value]
+    return value
+
+
+@dataclass(frozen=True)
+class Thumbnail:
+    """A single thumbnail image."""
+
+    url: str
+    width: Optional[int] = None
+    height: Optional[int] = None
+
+    def to_dict(self) -> dict:
+        return _to_jsonable(self)
+
+
+def _best_thumbnail(thumbnails: List[Thumbnail], fallback_url: Optional[str] = None) -> Optional[Thumbnail]:
+    if thumbnails:
+        return max(thumbnails, key=lambda t: (t.width or 0) * (t.height or 0) or (t.width or 0))
+    if fallback_url:
+        return Thumbnail(url=fallback_url)
+    return None
+
+
+@dataclass
+class Channel:
+    """A YouTube channel.
+
+    When returned from :meth:`TubeSeek.channel`, most fields are populated. When attached to a
+    :class:`Video` or :class:`Playlist` (``video.channel``), only ``id`` / ``title`` / ``handle`` /
+    ``thumbnails`` are guaranteed.
+
+    ``verified`` is ``True`` when the channel carries a verification checkmark or an official
+    artist badge.
+    """
+
+    id: Optional[str] = None
+    title: str = ""
+    handle: Optional[str] = None
+    thumbnails: List[Thumbnail] = field(default_factory=list)
+    description: Optional[str] = None
+    subscribers: Optional[int] = None
+    subscribers_text: Optional[str] = None
+    video_count: Optional[int] = None
+    video_count_text: Optional[str] = None
+    verified: bool = False
+    raw: dict = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def url(self) -> Optional[str]:
+        """Canonical channel URL."""
+        if self.id:
+            return f"https://www.youtube.com/channel/{self.id}"
+        if self.handle:
+            return f"https://www.youtube.com/{self.handle}"
+        return None
+
+    @property
+    def handle_url(self) -> Optional[str]:
+        """``https://www.youtube.com/@handle`` URL, if a handle is known."""
+        if self.handle:
+            return f"https://www.youtube.com/{self.handle}"
+        return None
+
+    @property
+    def thumbnail(self) -> Optional[Thumbnail]:
+        return _best_thumbnail(self.thumbnails)
+
+    @property
+    def thumbnail_url(self) -> Optional[str]:
+        thumb = self.thumbnail
+        return thumb.url if thumb else None
+
+    def to_dict(self) -> dict:
+        return _to_jsonable(self)
+
+
+@dataclass
+class Video:
+    """A YouTube video (or Short)."""
+
+    id: str
+    title: str
+    channel: Optional[Channel] = None
+    thumbnails: List[Thumbnail] = field(default_factory=list)
+    duration: Optional[int] = None
+    views: Optional[int] = None
+    views_text: Optional[str] = None
+    published_text: Optional[str] = None
+    published_at: Optional[datetime] = None
+    description: Optional[str] = None
+    is_live: bool = False
+    is_upcoming: bool = False
+    is_short: bool = False
+    badges: List[str] = field(default_factory=list)
+    keywords: List[str] = field(default_factory=list)
+    category: Optional[str] = None
+    like_count: Optional[int] = None
+    playlist_id: Optional[str] = None
+    index: Optional[int] = None
+    raw: dict = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def url(self) -> str:
+        """Watch URL: ``https://www.youtube.com/watch?v=ID``."""
+        return f"https://www.youtube.com/watch?v={self.id}"
+
+    @property
+    def short_url(self) -> str:
+        """Short URL: ``https://youtu.be/ID``."""
+        return f"https://youtu.be/{self.id}"
+
+    @property
+    def embed_url(self) -> str:
+        """Embed URL: ``https://www.youtube.com/embed/ID``."""
+        return f"https://www.youtube.com/embed/{self.id}"
+
+    @property
+    def shorts_url(self) -> str:
+        """Shorts URL: ``https://www.youtube.com/shorts/ID``."""
+        return f"https://www.youtube.com/shorts/{self.id}"
+
+    @property
+    def channel_id(self) -> Optional[str]:
+        return self.channel.id if self.channel else None
+
+    @property
+    def channel_title(self) -> Optional[str]:
+        return self.channel.title if self.channel else None
+
+    @property
+    def thumbnail(self) -> Optional[Thumbnail]:
+        return _best_thumbnail(self.thumbnails, fallback_url=f"https://i.ytimg.com/vi/{self.id}/hqdefault.jpg")
+
+    @property
+    def thumbnail_url(self) -> Optional[str]:
+        thumb = self.thumbnail
+        return thumb.url if thumb else None
+
+    @property
+    def duration_text(self) -> Optional[str]:
+        return format_duration(self.duration)
+
+    def to_dict(self) -> dict:
+        return _to_jsonable(self)
+
+
+@dataclass
+class Playlist:
+    """A YouTube playlist. ``videos`` holds the videos loaded so far (the first page by default)."""
+
+    id: str
+    title: str = ""
+    channel: Optional[Channel] = None
+    thumbnails: List[Thumbnail] = field(default_factory=list)
+    video_count: Optional[int] = None
+    video_count_text: Optional[str] = None
+    views: Optional[int] = None
+    views_text: Optional[str] = None
+    updated_text: Optional[str] = None
+    description: Optional[str] = None
+    videos: List[Video] = field(default_factory=list)
+    continuation: Optional[str] = field(default=None, repr=False, compare=False)
+    _fetch_next: Optional[Callable[..., "Playlist"]] = field(default=None, repr=False, compare=False)
+    _next_index: int = field(default=0, repr=False, compare=False)
+    raw: dict = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def url(self) -> str:
+        return f"https://www.youtube.com/playlist?list={self.id}"
+
+    @property
+    def channel_id(self) -> Optional[str]:
+        return self.channel.id if self.channel else None
+
+    @property
+    def channel_title(self) -> Optional[str]:
+        return self.channel.title if self.channel else None
+
+    @property
+    def thumbnail(self) -> Optional[Thumbnail]:
+        return _best_thumbnail(self.thumbnails)
+
+    @property
+    def thumbnail_url(self) -> Optional[str]:
+        thumb = self.thumbnail
+        return thumb.url if thumb else None
+
+    @property
+    def has_more(self) -> bool:
+        """``True`` when another page of videos can be fetched with :meth:`next_page`."""
+        return bool(self.continuation and self._fetch_next)
+
+    def next_page(self) -> Optional["Playlist"]:
+        """Fetch the next batch of videos as a new :class:`Playlist` sharing this playlist's metadata."""
+        if not self.has_more:
+            return None
+        assert self._fetch_next is not None
+        return self._fetch_next(self.continuation, self._next_index)
+
+    def __iter__(self) -> Iterator[Video]:
+        return iter(self.videos)
+
+    def __len__(self) -> int:
+        return len(self.videos)
+
+    def __getitem__(self, index: int) -> Video:
+        return self.videos[index]
+
+    def __bool__(self) -> bool:
+        return True
+
+    def to_dict(self) -> dict:
+        return _to_jsonable(self)
+
+
+SearchItem = Union[Video, Channel, Playlist]
+
+
+class Page(Generic[T]):
+    """A page of results that knows how to fetch the next one.
+
+    Behaves like a list (``len()``, indexing, iteration) over :attr:`items` and adds
+    pagination helpers: :meth:`next_page`, :meth:`has_more` and :meth:`collect`.
+    """
+
+    def __init__(
+        self,
+        items: List[T],
+        *,
+        continuation: Optional[str] = None,
+        estimated: Optional[int] = None,
+        fetch_next: Optional[Callable[[str], "Page[T]"]] = None,
+    ):
+        self.items: List[T] = list(items)
+        self.continuation = continuation
+        self.estimated = estimated
+        self._fetch_next = fetch_next
+
+    @property
+    def has_more(self) -> bool:
+        """``True`` when another page can be fetched."""
+        return bool(self.continuation and self._fetch_next is not None)
+
+    def next_page(self) -> Optional["Page[T]"]:
+        """Fetch and return the next page, or ``None`` when there are no more results."""
+        if not self.has_more:
+            return None
+        assert self._fetch_next is not None
+        return self._fetch_next(self.continuation)  # type: ignore[arg-type]
+
+    def _collect_pages(self, limit: Optional[int] = None):
+        items = list(self.items)
+        page: Page[T] = self
+        while (limit is None or len(items) < limit) and page.has_more:
+            following = page.next_page()
+            if following is None:
+                break
+            items.extend(following.items)
+            page = following
+        return items, page
+
+    def collect(self, limit: Optional[int] = None) -> List[T]:
+        """Return items from this page and as many following pages as needed (up to ``limit``)."""
+        items, _ = self._collect_pages(limit)
+        if limit is not None:
+            return items[:limit]
+        return items
+
+    def _expand(self, limit: Optional[int] = None) -> None:
+        """Fetch more pages into this page's ``items`` (used when ``limit=`` is passed to a method)."""
+        items, last = self._collect_pages(limit)
+        if limit is not None:
+            items = items[:limit]
+        self.items = items
+        self.continuation = last.continuation
+        self._fetch_next = last._fetch_next
+
+    def __iter__(self) -> Iterator[T]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, index):
+        return self.items[index]
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(items={len(self.items)}, has_more={self.has_more})"
+
+
+class SearchResults(Page[SearchItem]):
+    """Results of :meth:`TubeSeek.search` — a mixed stream of videos, channels and playlists."""
+
+    @property
+    def videos(self) -> List[Video]:
+        """Regular videos (Shorts excluded, see :attr:`shorts`)."""
+        return [item for item in self.items if isinstance(item, Video) and not item.is_short]
+
+    @property
+    def shorts(self) -> List[Video]:
+        """Shorts found in the results."""
+        return [item for item in self.items if isinstance(item, Video) and item.is_short]
+
+    @property
+    def channels(self) -> List[Channel]:
+        return [item for item in self.items if isinstance(item, Channel)]
+
+    @property
+    def playlists(self) -> List[Playlist]:
+        return [item for item in self.items if isinstance(item, Playlist)]
+
+    def next_page(self) -> Optional["SearchResults"]:
+        if not self.has_more:
+            return None
+        assert self._fetch_next is not None
+        return self._fetch_next(self.continuation)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- async variants
+#
+# Pages returned by AsyncTubeSeek override next_page() (and collect()) with coroutine versions so
+# that ``await page.next_page()`` works and simply returns ``None`` when there is nothing left.
+
+
+class _AsyncPageMixin:
+    async def next_page(self):
+        """Fetch and await the next page, or return ``None`` when there are no more results."""
+        if not self.has_more:
+            return None
+        assert self._fetch_next is not None
+        return await self._fetch_next(self.continuation)  # type: ignore[misc]
+
+    async def collect(self, limit: Optional[int] = None) -> List[Any]:
+        """Await this page and as many following pages as needed (up to ``limit``)."""
+        items = list(self.items)  # type: ignore[attr-defined]
+        page = self
+        while (limit is None or len(items) < limit) and page.has_more:
+            following = await page.next_page()
+            if following is None:
+                break
+            items.extend(following.items)
+            page = following
+        return items[:limit] if limit is not None else items
+
+
+class AsyncPage(_AsyncPageMixin, Page[T]):
+    """A :class:`Page` returned by :class:`AsyncTubeSeek`; ``await page.next_page()``."""
+
+
+class AsyncSearchResults(_AsyncPageMixin, SearchResults):
+    """A :class:`SearchResults` returned by :class:`AsyncTubeSeek`; ``await page.next_page()``."""
+
+
+class AsyncPlaylist(Playlist):
+    """A :class:`Playlist` returned by :class:`AsyncTubeSeek`; ``await playlist.next_page()``."""
+
+    async def next_page(self) -> Optional["AsyncPlaylist"]:  # type: ignore[override]
+        if not self.has_more:
+            return None
+        assert self._fetch_next is not None
+        return await self._fetch_next(self.continuation, self._next_index)
