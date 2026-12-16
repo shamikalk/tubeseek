@@ -28,7 +28,7 @@
 
 ---
 
-## Features
+## ✨ Features
 
 - **No API key required** — uses YouTube's public web (Innertube) endpoints by default.
 - **Optional Data API v3 backend** — pass `api_key="..."` to use the official API for search, videos, channels, playlists and trending.
@@ -40,7 +40,7 @@
 - **Typed and lightweight** — full type hints, ships `py.typed`, and depends only on [`httpx`](https://www.python-httpx.org/).
 - **Clean errors** — a small, documented exception hierarchy instead of raw HTTP failures.
 
-## Installation
+## 📦 Installation
 
 ```bash
 pip install tubeseek
@@ -54,7 +54,7 @@ pip install "tubeseek[dev]"
 
 Requires **Python 3.9 or newer**.
 
-## Quick start
+## 🚀 Quick start
 
 ```python
 from tubeseek import TubeSeek
@@ -100,7 +100,7 @@ async def main():
 asyncio.run(main())
 ```
 
-## Usage
+## 📖 Usage
 
 ### Search
 
@@ -353,7 +353,7 @@ except TubeSeekError as exc:
 
 Transient failures (HTTP 429/5xx and network errors) are retried with exponential backoff up to `max_retries` times before an error is raised.
 
-## API reference
+## 📚 API reference
 
 ### `TubeSeek` / `AsyncTubeSeek`
 
@@ -373,7 +373,7 @@ Transient failures (HTTP 429/5xx and network errors) are retried with exponentia
 | `suggest(query, *, language=None, region=None)` | Autocomplete suggestions as a list of strings. |
 | `trending(region=None, *, limit=None)` | Trending videos — Data API backend only. |
 
-## Models
+## 🧩 Models
 
 | Model | Key fields |
 | --- | --- |
@@ -408,7 +408,7 @@ parse_duration("1:05:48")                                             # 3948
 format_duration(3948)                                                 # '1:05:48'
 ```
 
-## Backends at a glance
+## ⚙️ Backends at a glance
 
 | Feature | Keyless (`innertube`) | Data API v3 (`dataapi`) |
 | --- | --- | --- |
@@ -422,7 +422,7 @@ format_duration(3948)                                                 # '1:05:48
 | `suggest` | Yes | Yes (keyless) |
 | `trending` | No (`BackendNotSupportedError`) | Yes |
 
-## FAQ
+## ❓ FAQ
 
 **Is this legal / allowed?**
 `tubeseek` only requests the same public endpoints your browser uses and does not download videos or bypass logins. You are responsible for complying with YouTube's Terms of Service and applicable laws. For commercial or high-volume use, prefer the official Data API backend.
@@ -448,7 +448,7 @@ No. `tubeseek` is a metadata and search library.
 - `httpx >= 0.24`
 - A YouTube Data API v3 key only if you want the `dataapi` backend
 
-## Development
+## 🛠️ Development
 
 ```bash
 git clone https://github.com/shamikalk/tubeseek
@@ -459,7 +459,7 @@ pytest
 
 The test suite is fully offline (341 tests) and uses mocked YouTube responses, so no network access is needed. See [CONTRIBUTING.md](https://github.com/shamikalk/tubeseek/blob/main/CONTRIBUTING.md) for the project layout and guidelines.
 
-## Contributing
+## 🤝 Contributing
 
 Contributions are welcome. For major changes, please open an issue first to discuss what you would like to change.
 
@@ -469,7 +469,7 @@ Contributions are welcome. For major changes, please open an issue first to disc
 4. Commit your changes.
 5. Open a pull request.
 
-## License
+## 📄 License
 
 MIT — see [LICENSE](https://github.com/shamikalk/tubeseek/blob/main/LICENSE).
 
