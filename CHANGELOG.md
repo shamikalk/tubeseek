@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-16
+
+Documentation and CI release — no library code changes.
+
+### Changed
+
+- Refreshed README layout: centered header and logo, section emojis, API reference table, FAQ, requirements, disclaimer and contact sections.
+- CI: Linux tests pinned to Ubuntu 24.04 (Python 3.9 builds are not available for Ubuntu 26.04) and macOS jobs removed to avoid runner queue cancellations.
+- Updated GitHub Actions (`checkout@v5`, `setup-python@v6`).
+
 ## [0.1.0] - 2026-12-16
 
 Initial release.
@@ -39,4 +49,5 @@ Initial release.
   `parse_channel_ref`, `parse_count`, `parse_duration`, `format_duration`.
 - Full type hints (`py.typed`) and support for Python 3.9+.
 
+[0.1.1]: https://github.com/shamikalk/tubeseek/releases/tag/v0.1.1
 [0.1.0]: https://github.com/shamikalk/tubeseek/releases/tag/v0.1.0
