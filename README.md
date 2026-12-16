@@ -1,4 +1,4 @@
-<h1>tubeseek | YouTube Search for Python</h1>
+<h1 align="center">tubeseek | YouTube Search for Python</h1>
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/shamikalk/tubeseek/refs/heads/main/assets/tubeseek-logo.png" width="300" height="300px" alt="tubeseek logo">
@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/tubeseek/"><img src="https://img.shields.io/pypi/v/tubeseek.svg" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/tubeseek/"><img src="https://img.shields.io/pypi/pyversions/tubeseek.svg" alt="Python versions"></a>
+  <a href="https://pypi.org/project/tubeseek/"><img src="https://img.shields.io/pypi/v/tubeseek.svg?style=flat" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/tubeseek/"><img src="https://img.shields.io/pypi/pyversions/tubeseek.svg?style=flat" alt="Python versions"></a>
   <a href="https://github.com/shamikalk/tubeseek/actions/workflows/ci.yml"><img src="https://github.com/shamikalk/tubeseek/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/shamikalk/tubeseek/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
