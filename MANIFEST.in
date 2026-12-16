@@ -1,0 +1,7 @@
+include CHANGELOG.md
+include CONTRIBUTING.md
+include LICENSE
+include README.md
+recursive-include tests *.py
+recursive-include examples *.py
+global-exclude __pycache__ *.py[cod]
