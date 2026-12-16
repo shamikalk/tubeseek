@@ -1,11 +1,13 @@
+<h1 align="center">tubeseek | YouTube Search for Python</h1>
+
 <div align="center">
   <img src="https://raw.githubusercontent.com/shamikalk/tubeseek/main/assets/tubeseek-logo.png" width="260" alt="tubeseek logo">
 </div>
 
-<h1 align="center">tubeseek</h1>
+<br>
 
 <p align="center">
-  <strong>Search YouTube without an API key.</strong><br>
+  <strong>🔥 Search YouTube without an API key. 🔍</strong><br>
   Videos, channels, playlists, Shorts, suggestions and related videos — from Python.
 </p>
 
