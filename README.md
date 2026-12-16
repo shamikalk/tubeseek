@@ -1,4 +1,7 @@
-# tubeseek
+<div align="center">
+    <img src="./assets/tubeseek-logo.png" width="450" alt="tubeseek logo">
+    <h1>tubeseek</h1>
+</div>
 
 **Search YouTube without an API key.** Videos, channels, playlists, Shorts, suggestions, related videos and more — from Python, with an optional official Data API v3 backend when you have a key.
 
