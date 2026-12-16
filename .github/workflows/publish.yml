@@ -1,4 +1,4 @@
-name: Publish to PyPI
+name: Publish Python Package
 
 on:
   release:
@@ -43,7 +43,7 @@ jobs:
       name: pypi
       url: https://pypi.org/p/tubeseek
     permissions:
-      id-token: write  # trusted publishing (OIDC)
+      id-token: write
     steps:
       - name: Download distributions
         uses: actions/download-artifact@v4
