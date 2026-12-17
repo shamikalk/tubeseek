@@ -161,9 +161,11 @@ yt.search(
 | --- | --- |
 | `type` | `all`, `video`, `channel`, `playlist`, `movie`, `shorts` |
 | `sort` | `relevance`, `popularity` (aliases: `popular`, `views`, `view_count`, `viewcount`) |
-| `date` | `hour`, `today`, `week`, `month`, `year` (aliases: `last_hour`, `this_week`, `this_month`, `this_year`) |
-| `duration` | `short`, `medium`, `long` (aliases: `under_3`, `under_3_minutes`, `3_20`, `3_to_20`, `over_20`, `over_20_minutes`) |
+| `date` | `hour`, `today`, `week`, `month`, `year` (aliases: `last_hour`, `this_week`, `this_month`, `this_year`); `all`/`any`/`none`/empty = no date filter |
+| `duration` | `short`, `medium`, `long` (aliases: `under_3`, `under_3_minutes`, `3_20`, `3_to_20`, `over_20`, `over_20_minutes`); `all`/`any`/`none`/empty = no duration filter |
 | `features` | `hd`, `4k` (alias `uhd`, `four_k`), `subtitles` (alias `cc`, `closed_captions`), `creative_commons`, `3d`, `live`, `purchased`, `360`, `location`, `hdr`, `vr180` |
+
+> `type`, `date` and `duration` all default to no filter, so e.g. `yt.search("lofi", date="all", duration="all")` returns results from any date and any length. Empty strings and `any`/`none` are accepted too.
 
 > **Note:** YouTube removed the upload-date sort from web search. `sort="upload_date"`, `sort="date"` and `sort="rating"` raise `InvalidInputError` with a hint to use the `date=` filter instead.
 

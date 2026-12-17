@@ -91,6 +91,9 @@ DATE_ALIASES = {
     "this_year": "year",
 }
 
+# Values that explicitly mean "do not filter" (same as omitting the filter / passing None).
+NO_FILTER_VALUES = {"", "all", "any", "none", "no_filter"}
+
 # duration filter -> inner field 3 value
 DURATIONS = {
     "long": 2,  # over 20 minutes
@@ -181,26 +184,40 @@ def normalize_type(type: Optional[str]) -> str:
 
 
 def normalize_date(date: Optional[str]) -> Optional[str]:
-    """Validate the ``date`` filter and return its canonical name."""
+    """Validate the ``date`` filter and return its canonical name.
+
+    ``None``, an empty string, or ``"all"`` / ``"any"`` / ``"none"`` mean "no date filter".
+    """
     if date is None:
         return None
     name = str(date).strip().lower().replace("-", "_").replace(" ", "_")
+    if name in NO_FILTER_VALUES:
+        return None
     name = DATE_ALIASES.get(name, name)
     if name not in DATES:
         valid = ", ".join(DATES)
-        raise InvalidInputError(f"Unknown date filter {date!r}. Valid values: {valid}")
+        raise InvalidInputError(
+            f"Unknown date filter {date!r}. Valid values: {valid} (or 'all' for no filter)"
+        )
     return name
 
 
 def normalize_duration(duration: Optional[str]) -> Optional[str]:
-    """Validate the ``duration`` filter and return its canonical name."""
+    """Validate the ``duration`` filter and return its canonical name.
+
+    ``None``, an empty string, or ``"all"`` / ``"any"`` / ``"none"`` mean "no duration filter".
+    """
     if duration is None:
         return None
     name = str(duration).strip().lower().replace("-", "_").replace(" ", "_")
+    if name in NO_FILTER_VALUES:
+        return None
     name = DURATION_ALIASES.get(name, name)
     if name not in DURATIONS:
         valid = ", ".join(DURATIONS)
-        raise InvalidInputError(f"Unknown duration filter {duration!r}. Valid values: {valid}")
+        raise InvalidInputError(
+            f"Unknown duration filter {duration!r}. Valid values: {valid} (or 'all' for no filter)"
+        )
     return name
 
 

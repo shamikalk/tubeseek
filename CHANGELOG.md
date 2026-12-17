@@ -39,6 +39,9 @@ groups and complete single-video metadata.
 
 ### Changed
 
+- `date=` and `duration=` filters accept `"all"`, `"any"`, `"none"` or an empty string as
+  "no filter" (same as `None`), so unfiltered searches can pass `date="all", duration="all"`
+  and results from any date and any length are returned.
 - README, examples and docs rewritten for the keyless `yt-search`-like API (no API-key or
   backend documentation).
 - Includes the documentation and CI refresh originally prepared as 0.1.1: refreshed README

@@ -131,6 +131,11 @@ def test_normalize_type_defaults_to_all():
         ("this-week", "week"),
         ("This Month", "month"),
         ("this_year", "year"),
+        ("", None),
+        ("all", None),
+        ("ALL", None),
+        ("any", None),
+        ("none", None),
     ],
 )
 def test_normalize_date(value, expected):
@@ -158,6 +163,11 @@ def test_normalize_date_rejects_unknown():
         ("over_20", "long"),
         ("over_20_minutes", "long"),
         ("LONG", "long"),
+        ("", None),
+        ("all", None),
+        ("ALL", None),
+        ("any", None),
+        ("none", None),
     ],
 )
 def test_normalize_duration(value, expected):
@@ -177,6 +187,9 @@ def test_empty_and_default_search_has_no_params():
     assert encode_search_params() is None
     assert encode_search_params(type="all", sort="relevance") is None
     assert encode_search_params(type="all", sort="relevance", features=[]) is None
+    assert encode_search_params(date="all", duration="all") is None
+    assert encode_search_params(date="any", duration="none") is None
+    assert encode_search_params(date="", duration="") is None
 
 
 def test_sort_only_popularity():
