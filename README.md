@@ -35,7 +35,7 @@
 ## ✨ Features
 
 - **No API key — ever** — talks to YouTube's public web (Innertube) endpoints; there is no key, account, quota or backend switch to configure.
-- **Familiar `yt-search` shape** — search results expose `.videos`, `.live`, `.shorts`, `.playlists`/`.lists`, `.channels`/`.accounts` and `.all`; video and playlist objects carry `video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`, `likes`, `genre`, `list_id`, `size` and more.
+- **Grouped results and rich models** — search results expose `.videos`, `.live`, `.shorts`, `.playlists`/`.lists`, `.channels`/`.accounts` and `.all`; video and playlist objects carry `video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`, `likes`, `genre`, `list_id`, `size` and more.
 - **Full search** — filter by type, sort order, upload date, duration and features (HD, 4K, subtitles, live, HDR and more).
 - **Complete video metadata** — `video(id)` returns everything obtainable for a video: description, keywords, category, exact dates, views, likes, comment count, channel (with handle), thumbnails, captions, available countries and safety/unlisted/embeddable flags. When YouTube blocks the player endpoint, the public watch page is parsed instead, with oEmbed as a last resort. `comment_count` is also filled in for videos returned by search, channel tabs, playlists and related videos.
 - **Shorts, suggestions and related videos** — everything the YouTube UI offers, available as Python objects.
@@ -133,7 +133,7 @@ with TubeSeek(language="en", region="US") as yt:
     for item in yt.search("rust programming", limit=10):
         print(type(item).__name__, item.title)
 
-    # yt-search style groups
+    # Grouped results
     results = yt.search("lofi hip hop")
     results.videos      # regular videos (live/upcoming streams are included too)
     results.live        # live + upcoming streams only (also present in .videos)
@@ -189,7 +189,7 @@ print(video.is_live, video.is_short, video.is_upcoming)
 print(video.is_live_content, video.is_family_safe, video.is_unlisted, video.is_embeddable)
 print(video.available_countries, video.captions)
 
-# yt-search style aliases
+# Convenience aliases
 video.video_id == video.id
 video.seconds == video.duration
 video.timestamp == video.duration_text          # "14:32"
@@ -410,9 +410,6 @@ format_duration(3948)                                                 # '1:05:48
 
 **Is this legal / allowed?**
 `tubeseek` only requests the same public endpoints your browser uses and does not download videos or bypass logins. You are responsible for complying with YouTube's Terms of Service and applicable laws.
-
-**How is this similar to the `yt-search` npm library?**
-Searches return `yt-search`-style groups (`.videos`, `.live`, `.shorts`, `.playlists`/`.lists`, `.channels`/`.accounts`, `.all`) and single videos expose the same kind of rich metadata (`video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`, `likes`, `genre`). Just like `yt-search`, it falls back to parsing the public watch page when the player endpoint is blocked.
 
 **Why did keyless search stop working?**
 YouTube changes its internal response format from time to time. Please open an issue with the query and date — parsers are pure functions in `tubeseek.parsing` and easy to update.
