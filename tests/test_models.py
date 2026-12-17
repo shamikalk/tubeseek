@@ -343,10 +343,10 @@ def test_playlist_next_page_calls_fetcher_with_continuation_and_index():
     assert following._next_index == 3
 
 
-# --------------------------------------------------------------------------- yt-search style aliases
+# --------------------------------------------------------------------------- convenience aliases
 
 
-def test_video_yt_search_style_aliases_and_urls():
+def test_video_style_aliases_and_urls():
     channel = Channel(id="UC1234567890123456789012", title="Channel", handle="@Channel")
     video = Video(
         id="abc12345678",
