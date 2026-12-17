@@ -6,18 +6,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [0.2.0] - 2026-12-17
 
-Big refactor: `tubeseek` is now fully keyless (no YouTube API key at all) and shaped like
-the [`yt-search`](https://www.npmjs.com/package/yt-search) npm library — search results in
-groups and complete single-video metadata.
+Big refactor: `tubeseek` is now fully keyless (no YouTube API key at all), with grouped
+search results and complete single-video metadata.
 
 ### Added
 
-- `yt-search`-style search result groups on `SearchResults`: `.videos`, `.live`, `.shorts`,
+- Grouped search result collections on `SearchResults`: `.videos`, `.live`, `.shorts`,
   `.channels` (alias `.accounts`), `.playlists` (alias `.lists`) and `.all`.
 - Complete single-video metadata from `video(id)`: caption tracks (`Caption` model and
   `Video.captions`), available countries, family-safe / unlisted / embeddable flags, owner
   handle, live-content flags and more.
-- `yt-search`-style aliases: `Video.video_id`, `.seconds`, `.timestamp`, `.ago`,
+- Convenience aliases: `Video.video_id`, `.seconds`, `.timestamp`, `.ago`,
   `.upload_date`, `.image`, `.author`, `.likes`, `.genre`, `.channel_url`;
   `Channel.name`; `Playlist.list_id`, `.author`, `.image`, `.size`.
 - Watch-page fallback for `video(id)` — when YouTube's player endpoint asks for a sign-in
@@ -50,8 +49,8 @@ groups and complete single-video metadata.
 - `date=` and `duration=` filters accept `"all"`, `"any"`, `"none"` or an empty string as
   "no filter" (same as `None`), so unfiltered searches can pass `date="all", duration="all"`
   and results from any date and any length are returned.
-- README, examples and docs rewritten for the keyless `yt-search`-like API (no API-key or
-  backend documentation).
+- README, examples and docs rewritten for the keyless API (no API-key or backend
+  documentation).
 - Includes the documentation and CI refresh originally prepared as 0.1.1: refreshed README
   layout (centered header and logo, section emojis, API reference, FAQ, requirements,
   disclaimer and contact), Ubuntu 24.04 test pin for Python 3.9, macOS CI jobs removed and
