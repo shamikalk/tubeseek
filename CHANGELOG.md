@@ -4,15 +4,47 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.1] - 2026-12-16
+## [0.2.0] - 2026-12-17
 
-Documentation and CI release — no library code changes.
+Big refactor: `tubeseek` is now fully keyless (no YouTube API key at all) and shaped like
+the [`yt-search`](https://www.npmjs.com/package/yt-search) npm library — search results in
+groups and complete single-video metadata.
+
+### Added
+
+- `yt-search`-style search result groups on `SearchResults`: `.videos`, `.live`, `.shorts`,
+  `.channels` (alias `.accounts`), `.playlists` (alias `.lists`) and `.all`.
+- Complete single-video metadata from `video(id)`: caption tracks (`Caption` model and
+  `Video.captions`), available countries, family-safe / unlisted / embeddable flags, owner
+  handle, live-content flags and more.
+- `yt-search`-style aliases: `Video.video_id`, `.seconds`, `.timestamp`, `.ago`,
+  `.upload_date`, `.image`, `.author`, `.likes`, `.genre`, `.channel_url`;
+  `Channel.name`; `Playlist.list_id`, `.author`, `.image`, `.size`.
+- Watch-page fallback for `video(id)` — when YouTube's player endpoint asks for a sign-in
+  (bot check), the public watch page (`ytInitialPlayerResponse` / `ytInitialData`) is parsed,
+  then oEmbed metadata as a last resort.
+- New parsing helpers: `parse_watch_page`, `parse_watch_initial_data`,
+  `extract_json_assignment`; expanded `parse_player` (handles, captions, countries, flags).
+- `scripts/live_check.py` — an end-to-end self-check against real YouTube covering search,
+  filters, pagination, videos, related, channels, playlists, suggestions, errors and both
+  sync and async clients.
+
+### Removed
+
+- The official YouTube Data API v3 backend and every API-key option: `api_key`, `backend`,
+  `trending()`, `enrich=` arguments, `_dataapi.py`, `examples/data_api.py` and the
+  API-related exceptions (`ConfigurationError`, `APIError`, `QuotaExceededError`,
+  `InvalidAPIKeyError`, `BackendNotSupportedError`). Everything is keyless and there is no
+  quota or backend switch.
 
 ### Changed
 
-- Refreshed README layout: centered header and logo, section emojis, API reference table, FAQ, requirements, disclaimer and contact sections.
-- CI: Linux tests pinned to Ubuntu 24.04 (Python 3.9 builds are not available for Ubuntu 26.04) and macOS jobs removed to avoid runner queue cancellations.
-- Updated GitHub Actions (`checkout@v5`, `setup-python@v6`).
+- README, examples and docs rewritten for the keyless `yt-search`-like API (no API-key or
+  backend documentation).
+- Includes the documentation and CI refresh originally prepared as 0.1.1: refreshed README
+  layout (centered header and logo, section emojis, API reference, FAQ, requirements,
+  disclaimer and contact), Ubuntu 24.04 test pin for Python 3.9, macOS CI jobs removed and
+  updated GitHub Actions (`checkout@v5`, `setup-python@v6`).
 
 ## [0.1.0] - 2026-12-16
 
@@ -22,7 +54,6 @@ Initial release.
 
 - `TubeSeek` (synchronous) and `AsyncTubeSeek` (asynchronous) clients.
 - Keyless search via YouTube's public Innertube endpoints — no API key required.
-- Optional official YouTube Data API v3 backend when `api_key` is supplied.
 - `search()` with filters for type (`all`, `video`, `channel`, `playlist`, `movie`,
   `shorts`), sort (`relevance`, `popularity`), upload date (`hour`, `today`, `week`,
   `month`, `year`), duration (`short`, `medium`, `long`) and features (`hd`, `4k`,
@@ -36,8 +67,6 @@ Initial release.
   accepts channel ids, handles, URLs and plain names.
 - `playlist()` with paginated videos.
 - `suggest()` autocomplete suggestions.
-- `trending()` most popular videos (Data API backend only; YouTube retired the
-  keyless Trending feed).
 - Pagination helpers on every list result: `next_page()`, `has_more`,
   `collect(limit=...)` and automatic `limit=` expansion.
 - Typed data models (`Video`, `Channel`, `Playlist`, `Thumbnail`, `Page`,
@@ -49,5 +78,5 @@ Initial release.
   `parse_channel_ref`, `parse_count`, `parse_duration`, `format_duration`.
 - Full type hints (`py.typed`) and support for Python 3.9+.
 
-[0.1.1]: https://github.com/shamikalk/tubeseek/releases/tag/v0.1.1
+[0.2.0]: https://github.com/shamikalk/tubeseek/releases/tag/v0.2.0
 [0.1.0]: https://github.com/shamikalk/tubeseek/releases/tag/v0.1.0

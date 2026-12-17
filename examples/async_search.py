@@ -21,7 +21,12 @@ async def main() -> None:
         for item in results.videos:
             print(f"  - {item.title} | {item.channel_title} | {item.duration_text}")
         print("\nSuggestions:", suggestions[:5])
-        print(f"\nVideo: {video.title} ({video.views_text})")
+        print(
+            f"\nVideo: {video.title} ({video.views_text})"
+            f"\n  timestamp={video.timestamp} | ago={video.ago!r} | likes={video.likes}"
+            f"\n  channel={video.channel} | captions={len(video.captions)}"
+            f"\n  image={video.image}"
+        )
 
         # Awaitable pages
         page = await yt.search("lofi hip hop")

@@ -28,18 +28,25 @@ Optional style check (ruff is configured in `pyproject.toml`):
 ruff check .
 ```
 
-When changing parsing logic, please also run a quick live check against YouTube to
-confirm the current response shape, e.g.:
+When changing parsing logic, please also run the live self-check against real YouTube
+(no API key needed; exits non-zero if any check fails):
+
+```bash
+python scripts/live_check.py
+python scripts/live_check.py --verbose   # show tracebacks for failures
+```
+
+Or try something quickly by hand:
 
 ```python
 from tubeseek import TubeSeek
 
-yt = TubeSeek(language="en", region="US")
-print(yt.search("lofi", limit=3).videos)
-print(yt.video("QHGrpDSp-1Y"))
+with TubeSeek(language="en", region="US") as yt:
+    print(yt.search("lofi", limit=3).videos)
+    print(yt.video("QHGrpDSp-1Y"))
 ```
 
-Live tests are not part of CI because YouTube's responses change over time.
+Live checks are not part of CI because YouTube's responses change over time.
 
 ## Project layout
 
@@ -48,12 +55,13 @@ src/tubeseek/
   __init__.py     public exports
   client.py       TubeSeek (synchronous)
   aio.py          AsyncTubeSeek (asynchronous)
-  _dataapi.py     YouTube Data API v3 backend
   filters.py      search filter validation + protobuf encoding
   parsing.py      pure functions that turn YouTube JSON into models
-  models.py       dataclasses, Page, SearchResults and async page variants
+  models.py       dataclasses, Caption, Page, SearchResults and async page variants
   errors.py       exception hierarchy
   utils.py        id extraction, count / duration / date parsing
+scripts/
+  live_check.py   end-to-end self-check against real YouTube (sync + async)
 tests/
   conftest.py     FakeYouTube (httpx.MockTransport) + response fixtures
   test_*.py       unit tests

@@ -46,6 +46,20 @@ class Thumbnail:
         return _to_jsonable(self)
 
 
+@dataclass(frozen=True)
+class Caption:
+    """A caption (subtitle) track available for a video."""
+
+    language_code: str
+    name: Optional[str] = None
+    kind: Optional[str] = None
+    is_auto_generated: bool = False
+    url: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return _to_jsonable(self)
+
+
 def _best_thumbnail(thumbnails: List[Thumbnail], fallback_url: Optional[str] = None) -> Optional[Thumbnail]:
     if thumbnails:
         return max(thumbnails, key=lambda t: (t.width or 0) * (t.height or 0) or (t.width or 0))
@@ -77,6 +91,11 @@ class Channel:
     video_count_text: Optional[str] = None
     verified: bool = False
     raw: dict = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def name(self) -> str:
+        """Alias for :attr:`title` (matches ``author.name`` in yt-search)."""
+        return self.title
 
     @property
     def url(self) -> Optional[str]:
@@ -130,6 +149,12 @@ class Video:
     like_count: Optional[int] = None
     playlist_id: Optional[str] = None
     index: Optional[int] = None
+    is_live_content: bool = False
+    is_family_safe: Optional[bool] = None
+    is_unlisted: Optional[bool] = None
+    is_embeddable: Optional[bool] = None
+    available_countries: List[str] = field(default_factory=list)
+    captions: List[Caption] = field(default_factory=list)
     raw: dict = field(default_factory=dict, repr=False, compare=False)
 
     @property
@@ -153,12 +178,61 @@ class Video:
         return f"https://www.youtube.com/shorts/{self.id}"
 
     @property
+    def video_id(self) -> str:
+        """Alias for :attr:`id` (matches ``videoId`` in yt-search)."""
+        return self.id
+
+    @property
+    def seconds(self) -> Optional[int]:
+        """Alias for :attr:`duration` in seconds (matches ``seconds`` in yt-search)."""
+        return self.duration
+
+    @property
+    def timestamp(self) -> Optional[str]:
+        """Duration formatted as ``H:MM:SS`` / ``M:SS`` (matches ``timestamp`` in yt-search)."""
+        return self.duration_text
+
+    @property
+    def ago(self) -> Optional[str]:
+        """Relative publish time such as ``"3 years ago"`` (matches ``ago`` in yt-search)."""
+        return self.published_text
+
+    @property
+    def upload_date(self) -> Optional[datetime]:
+        """Alias for :attr:`published_at`."""
+        return self.published_at
+
+    @property
+    def image(self) -> Optional[str]:
+        """Alias for :attr:`thumbnail_url` (matches ``image`` in yt-search)."""
+        return self.thumbnail_url
+
+    @property
+    def author(self) -> Optional[Channel]:
+        """Alias for :attr:`channel` (matches ``author`` in yt-search)."""
+        return self.channel
+
+    @property
+    def likes(self) -> Optional[int]:
+        """Alias for :attr:`like_count`."""
+        return self.like_count
+
+    @property
+    def genre(self) -> Optional[str]:
+        """Lower-case :attr:`category` (matches ``genre`` in yt-search)."""
+        return self.category.lower() if self.category else None
+
+    @property
     def channel_id(self) -> Optional[str]:
         return self.channel.id if self.channel else None
 
     @property
     def channel_title(self) -> Optional[str]:
         return self.channel.title if self.channel else None
+
+    @property
+    def channel_url(self) -> Optional[str]:
+        return self.channel.url if self.channel else None
 
     @property
     def thumbnail(self) -> Optional[Thumbnail]:
@@ -200,6 +274,28 @@ class Playlist:
     @property
     def url(self) -> str:
         return f"https://www.youtube.com/playlist?list={self.id}"
+
+    @property
+    def list_id(self) -> str:
+        """Alias for :attr:`id` (matches ``listId`` in yt-search)."""
+        return self.id
+
+    @property
+    def author(self) -> Optional[Channel]:
+        """Alias for :attr:`channel` (matches ``author`` in yt-search)."""
+        return self.channel
+
+    @property
+    def image(self) -> Optional[str]:
+        """Alias for :attr:`thumbnail_url` (matches ``image`` in yt-search)."""
+        return self.thumbnail_url
+
+    @property
+    def size(self) -> int:
+        """Total number of videos in the playlist (matches ``size`` in yt-search)."""
+        if self.video_count is not None:
+            return self.video_count
+        return len(self.videos)
 
     @property
     def channel_id(self) -> Optional[str]:
@@ -329,8 +425,17 @@ class SearchResults(Page[SearchItem]):
 
     @property
     def videos(self) -> List[Video]:
-        """Regular videos (Shorts excluded, see :attr:`shorts`)."""
+        """Videos in the results (Shorts are in :attr:`shorts`; live/upcoming are included)."""
         return [item for item in self.items if isinstance(item, Video) and not item.is_short]
+
+    @property
+    def live(self) -> List[Video]:
+        """Live and upcoming streams found in the results (a subset of :attr:`videos`)."""
+        return [
+            item
+            for item in self.items
+            if isinstance(item, Video) and not item.is_short and (item.is_live or item.is_upcoming)
+        ]
 
     @property
     def shorts(self) -> List[Video]:
@@ -342,8 +447,23 @@ class SearchResults(Page[SearchItem]):
         return [item for item in self.items if isinstance(item, Channel)]
 
     @property
+    def accounts(self) -> List[Channel]:
+        """Alias for :attr:`channels` (matches ``accounts`` in yt-search)."""
+        return self.channels
+
+    @property
     def playlists(self) -> List[Playlist]:
         return [item for item in self.items if isinstance(item, Playlist)]
+
+    @property
+    def lists(self) -> List[Playlist]:
+        """Alias for :attr:`playlists` (matches ``lists`` in yt-search)."""
+        return self.playlists
+
+    @property
+    def all(self) -> List[SearchItem]:
+        """Every item in the results, in YouTube's order (matches ``all`` in yt-search)."""
+        return list(self.items)
 
     def next_page(self) -> Optional["SearchResults"]:
         if not self.has_more:

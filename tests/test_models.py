@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 
-from tubeseek.models import Channel, Page, Playlist, SearchResults, Thumbnail, Video, _to_jsonable
+from tubeseek.models import Caption, Channel, Page, Playlist, SearchResults, Thumbnail, Video, _to_jsonable
 
 
 def make_video(video_id="vid00000001", **kwargs):
@@ -309,3 +309,132 @@ def test_playlist_next_page_calls_fetcher_with_continuation_and_index():
     assert isinstance(following, Playlist)
     assert [v.id for v in following] == ["v3"]
     assert following._next_index == 3
+
+
+# --------------------------------------------------------------------------- yt-search style aliases
+
+
+def test_video_yt_search_style_aliases_and_urls():
+    channel = Channel(id="UC1234567890123456789012", title="Channel", handle="@Channel")
+    video = Video(
+        id="abc12345678",
+        title="V",
+        channel=channel,
+        thumbnails=[
+            Thumbnail(url="small", width=120, height=90),
+            Thumbnail(url="large", width=1280, height=720),
+        ],
+        duration=3725,
+        views=1000,
+        published_text="3 years ago",
+        published_at=datetime(2023, 1, 1, tzinfo=timezone.utc),
+        category="Music",
+        like_count=42,
+    )
+    assert video.video_id == "abc12345678"
+    assert video.seconds == 3725
+    assert video.timestamp == "1:02:05"
+    assert video.ago == "3 years ago"
+    assert video.upload_date == video.published_at
+    assert video.image == "large"
+    assert video.author is channel
+    assert video.likes == 42
+    assert video.genre == "music"
+    assert video.channel_id == channel.id
+    assert video.channel_title == "Channel"
+    assert video.channel_url == f"https://www.youtube.com/channel/{channel.id}"
+    assert video.short_url == "https://youtu.be/abc12345678"
+    assert video.embed_url == "https://www.youtube.com/embed/abc12345678"
+    assert video.shorts_url == "https://www.youtube.com/shorts/abc12345678"
+    assert video.thumbnail.url == "large"
+    assert video.thumbnail_url == "large"
+
+
+def test_video_aliases_with_missing_fields():
+    video = make_video()
+    assert video.seconds is None
+    assert video.timestamp is None
+    assert video.ago is None
+    assert video.upload_date is None
+    assert video.author is None
+    assert video.likes is None
+    assert video.genre is None
+    assert video.channel_id is None
+    assert video.channel_url is None
+    # Thumbnail URL falls back to YouTube's default hqdefault.jpg
+    assert video.image == "https://i.ytimg.com/vi/vid00000001/hqdefault.jpg"
+
+
+def test_caption_and_extended_video_fields_to_dict():
+    caption = Caption(
+        language_code="en",
+        name="English",
+        kind="asr",
+        is_auto_generated=True,
+        url="https://www.youtube.com/api/timedtext?v=v&lang=en",
+    )
+    assert caption.to_dict() == {
+        "language_code": "en",
+        "name": "English",
+        "kind": "asr",
+        "is_auto_generated": True,
+        "url": "https://www.youtube.com/api/timedtext?v=v&lang=en",
+    }
+    video = Video(
+        id="v",
+        title="T",
+        captions=[caption],
+        is_family_safe=True,
+        is_unlisted=False,
+        is_embeddable=True,
+        available_countries=["US", "LK"],
+    )
+    data = video.to_dict()
+    assert data["captions"] == [caption.to_dict()]
+    assert data["is_family_safe"] is True
+    assert data["is_unlisted"] is False
+    assert data["is_embeddable"] is True
+    assert data["available_countries"] == ["US", "LK"]
+    json.dumps(data)  # must be JSON serializable
+
+
+def test_channel_name_and_playlist_aliases():
+    channel = Channel(id="UC1", title="My Channel")
+    assert channel.name == "My Channel"
+    assert channel.thumbnail is None
+
+    playlist = Playlist(
+        id="PL1",
+        title="P",
+        channel=channel,
+        video_count=25,
+        videos=[make_video("v1"), make_video("v2")],
+    )
+    assert playlist.list_id == "PL1"
+    assert playlist.author is channel
+    assert playlist.size == 25
+    assert playlist.url == "https://www.youtube.com/playlist?list=PL1"
+    assert playlist.image is None
+    assert Playlist(id="PL2", videos=[make_video("v1")]).size == 1
+
+
+def test_search_results_live_accounts_lists_and_all():
+    regular = make_video("regular")
+    live = make_video("live", is_live=True)
+    upcoming = make_video("upcoming", is_upcoming=True)
+    short = make_video("short", is_short=True)
+    channel = Channel(id="UC1", title="Channel")
+    playlist = Playlist(id="PL1", title="Playlist")
+    items = [regular, live, channel, short, upcoming, playlist]
+    results = SearchResults(items)
+
+    assert results.videos == [regular, live, upcoming]
+    assert results.live == [live, upcoming]
+    assert results.shorts == [short]
+    assert results.channels == [channel]
+    assert results.accounts == [channel]
+    assert results.playlists == [playlist]
+    assert results.lists == [playlist]
+    assert results.all == items
+    assert list(results) == items
+    assert results.all is not results.items

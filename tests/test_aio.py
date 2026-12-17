@@ -1,22 +1,22 @@
 import asyncio
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
 from conftest import (
     CHANNEL_C,
     CHANNEL_D,
+    CHANNEL_E,
     SEARCH_CHANNELS,
+    WATCH_PAGE_HTML,
 )
 
 import tubeseek.aio as aio_module
 from tubeseek import (
     AsyncTubeSeek,
-    BackendNotSupportedError,
     Channel,
-    ConfigurationError,
     HTTPError,
-    InvalidAPIKeyError,
     InvalidInputError,
     NetworkError,
     NotFoundError,
@@ -26,7 +26,12 @@ from tubeseek import (
     Video,
     VideoUnavailableError,
 )
-from tubeseek.client import CHANNEL_TAB_PARAMS, INNERTUBE_BASE, SUGGEST_URL
+from tubeseek.client import (
+    CHANNEL_TAB_PARAMS,
+    INNERTUBE_BASE,
+    SUGGEST_URL,
+    WATCH_PAGE_USER_AGENT,
+)
 from tubeseek.filters import encode_search_params
 
 
@@ -70,16 +75,18 @@ def make_async(fake):
 
 
 def test_async_configuration_and_context_manager(fake, make_async):
-    with pytest.raises(ConfigurationError):
-        AsyncTubeSeek(backend="dataapi")
-    with pytest.raises(InvalidInputError):
-        AsyncTubeSeek(backend="nope")
+    with pytest.raises(TypeError):
+        AsyncTubeSeek(api_key="KEY")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        AsyncTubeSeek(backend="dataapi")  # type: ignore[call-arg]
     with pytest.raises(InvalidInputError):
         AsyncTubeSeek(max_retries=-2)
 
     async def main():
         async with make_async(language="si", region="LK") as yt:
-            assert yt.backend == "innertube"
+            assert not hasattr(yt, "api_key")
+            assert not hasattr(yt, "backend")
+            assert not hasattr(yt, "trending")
             assert yt.language == "si"
             assert yt.region == "LK"
             results = await yt.search("x")
@@ -303,11 +310,44 @@ def test_async_video_unavailable_and_oembed_fallback(fake, make_async):
         fallback = await yt.video("oembed00001")
         assert fallback.title == "oEmbed Title"
         assert fallback.channel == Channel(title="oEmbed Author")
+        watch = [r for r in gets_to(fake, "www.youtube.com") if r.url.path == "/watch"]
+        assert len(watch) == 1
+        assert watch[0].headers["user-agent"] == WATCH_PAGE_USER_AGENT
+        assert watch[0].url.params["v"] == "oembed00001"
 
         fake.oembed_status = 404
         with pytest.raises(VideoUnavailableError) as excinfo:
             await yt.video("gone0000001")
         assert "gone0000001" in str(excinfo.value)
+
+    run(main())
+
+
+def test_async_video_watch_page_fallback(fake, make_async):
+    fake.watch_pages["oembed00001"] = WATCH_PAGE_HTML
+
+    async def main():
+        yt = make_async()
+        video = await yt.video("oembed00001")
+        assert video.title == "Watch Video"
+        assert video.duration == 872
+        assert video.timestamp == "14:32"
+        assert video.views == 85405
+        assert video.like_count == 1496
+        assert video.category == "Music"
+        assert video.channel == Channel(id=CHANNEL_E, title="Watch Channel", handle="@watchhandle")
+        assert video.thumbnails[0].url == "https://i.ytimg.com/vi/watch000001/maxresdefault.jpg"
+        assert video.captions[0].language_code == "en"
+        assert video.captions[1].is_auto_generated is True
+        assert video.is_family_safe is True
+        assert video.is_unlisted is False
+        assert video.is_embeddable is True
+        assert video.available_countries == ["US", "LK"]
+        assert video.description == "Watch description"
+        assert video.published_at == datetime(2024, 1, 15, tzinfo=timezone.utc)
+        assert video.published_text is not None and video.published_text.endswith("ago")
+        oembed = [r for r in gets_to(fake, "www.youtube.com") if r.url.path == "/oembed"]
+        assert oembed == []
 
     run(main())
 
@@ -514,17 +554,7 @@ def test_async_playlist_limit_and_errors(fake, make_async):
     run(main())
 
 
-# --------------------------------------------------------------------------- trending / transport errors
-
-
-def test_async_trending_unsupported_on_innertube(fake, make_async):
-    async def main():
-        yt = make_async()
-        with pytest.raises(BackendNotSupportedError):
-            await yt.trending()
-        assert fake.requests == []
-
-    run(main())
+# --------------------------------------------------------------------------- transport errors
 
 
 def test_async_retries_and_errors(fake, make_async):
@@ -566,261 +596,5 @@ def test_async_retries_and_errors(fake, make_async):
         with pytest.raises(HTTPError) as excinfo:
             await yt.search("x")
         assert "non-JSON" in str(excinfo.value)
-
-    run(main())
-
-
-# --------------------------------------------------------------------------- Data API via worker threads
-
-
-class FakeDataAPI:
-    """Stands in for ``tubeseek._dataapi.DataAPIBackend`` inside the async client."""
-
-    instances = []
-
-    def __init__(self, api_key, **kwargs):
-        self.api_key = api_key
-        self.kwargs = kwargs
-        self.closed = False
-        self.calls = []
-        FakeDataAPI.instances.append(self)
-
-    def close(self):
-        self.closed = True
-
-    def search_page(
-        self,
-        query,
-        *,
-        type="all",
-        sort="relevance",
-        date=None,
-        duration=None,
-        features=None,
-        enrich=True,
-        page_token=None,
-    ):
-        self.calls.append(("search_page", query, type, sort, date, duration, features, enrich, page_token))
-        if page_token is None:
-            short = Video(id="short000001", title="Short", is_short=True)
-            regular = Video(id="apivid00001", title="API Video", is_short=False)
-            return [regular, short], "NEXT_TOKEN", 42
-        return [Video(id="apivid00002", title="API Video 2")], None, 42
-
-    def video(self, video_id):
-        self.calls.append(("video", video_id))
-        if video_id == "gone0000001":
-            raise NotFoundError("missing")
-        return Video(id=video_id, title="API Video Detail")
-
-    def channel(self, kind, value):
-        self.calls.append(("channel", kind, value))
-        return Channel(id="UC" + "x" * 22, title="API Channel", handle="@ApiChannel")
-
-    def playlist(self, playlist_id, *, enrich=True):
-        self.calls.append(("playlist", playlist_id, enrich))
-        return Playlist(
-            id=playlist_id,
-            title="API Playlist",
-            video_count=2,
-            videos=[Video(id="apivid00001", title="API Video", playlist_id=playlist_id, index=0)],
-            continuation="PL_NEXT",
-            _next_index=1,
-        )
-
-    def playlist_page(self, playlist_id, page_token=None, *, enrich=True):
-        self.calls.append(("playlist_page", playlist_id, page_token, enrich))
-        if page_token == "PL_NEXT":
-            return [Video(id="apivid00002", title="API Video 2")], None
-        return [], None
-
-    def trending(self, region=None, page_token=None):
-        self.calls.append(("trending", region, page_token))
-        if page_token is None:
-            return [Video(id="apivid00001", title="Trending 1")], "TREND_NEXT"
-        return [Video(id="apivid00002", title="Trending 2")], None
-
-
-@pytest.fixture
-def fake_dataapi(monkeypatch):
-    FakeDataAPI.instances = []
-    monkeypatch.setattr(aio_module, "DataAPIBackend", FakeDataAPI)
-    return FakeDataAPI
-
-
-def test_async_dataapi_search(fake_dataapi):
-    async def main():
-        yt = AsyncTubeSeek(api_key="ASYNCKEY", language="si", region="LK", max_retries=1)
-        assert yt.backend == "dataapi"
-        assert len(fake_dataapi.instances) == 1
-        backend = fake_dataapi.instances[0]
-        assert backend.api_key == "ASYNCKEY"
-        assert backend.kwargs["language"] == "si"
-        assert backend.kwargs["region"] == "LK"
-
-        results = await yt.search(
-            "kottu",
-            type="video",
-            sort="views",
-            date="week",
-            duration="short",
-            features=["hd", "cc"],
-            include_shorts=False,
-        )
-        assert isinstance(results, SearchResults)
-        assert [v.id for v in results.videos] == ["apivid00001"]
-        assert results.shorts == []
-        assert results.estimated == 42
-        assert results.continuation == "NEXT_TOKEN"
-        assert results.has_more is True
-        assert backend.calls[0] == (
-            "search_page",
-            "kottu",
-            "video",
-            "views",
-            "week",
-            "short",
-            ["hd", "cc"],
-            True,
-            None,
-        )
-
-        page2 = await results.next_page()
-        assert [v.id for v in page2.videos] == ["apivid00002"]
-        assert page2.has_more is False
-        assert await page2.next_page() is None
-        assert backend.calls[1][-1] == "NEXT_TOKEN"
-        assert backend.calls[1][1] == "kottu"
-
-        # limit expansion works through the async fetch_next coroutines
-        backend.calls.clear()
-        limited = await yt.search("kottu", limit=3)
-        assert [v.id for v in limited.videos] == ["apivid00001", "apivid00002"]
-        assert limited.has_more is False
-        assert [call[-1] for call in backend.calls] == [None, "NEXT_TOKEN"]
-
-        await yt.aclose()
-        await yt.aclose()
-        assert backend.closed is True
-
-    run(main())
-
-
-def test_async_dataapi_search_passes_string_feature_and_shorts_filter(fake_dataapi):
-    async def main():
-        yt = AsyncTubeSeek(api_key="ASYNCKEY")
-        backend = fake_dataapi.instances[-1]
-        results = await yt.search("q", features="4k", include_shorts=True)
-        assert backend.calls[-1][6] == ["4k"]
-        assert len(results.items) == 2
-        await yt.aclose()
-
-    run(main())
-
-
-def test_async_dataapi_video_and_channel(fake_dataapi):
-    async def main():
-        yt = AsyncTubeSeek(api_key="ASYNCKEY")
-        backend = fake_dataapi.instances[-1]
-
-        video = await yt.video("https://youtu.be/dQw4w9WgXcQ")
-        assert video.id == "dQw4w9WgXcQ"
-        assert video.title == "API Video Detail"
-        assert backend.calls[-1] == ("video", "dQw4w9WgXcQ")
-
-        with pytest.raises(NotFoundError):
-            await yt.video("gone0000001")
-        with pytest.raises(InvalidInputError):
-            await yt.video("bad id")
-
-        channel = await yt.channel("@ApiChannel")
-        assert channel.id == "UC" + "x" * 22
-        assert channel.title == "API Channel"
-        assert backend.calls[-1] == ("channel", "handle", "@ApiChannel")
-
-        await yt.channel(f"https://www.youtube.com/channel/UC{'y' * 22}")
-        assert backend.calls[-1] == ("channel", "id", "UC" + "y" * 22)
-        await yt.channel("Just A Name")
-        assert backend.calls[-1] == ("channel", "query", "Just A Name")
-        await yt.aclose()
-
-    run(main())
-
-
-def test_async_dataapi_playlist(fake_dataapi):
-    async def main():
-        yt = AsyncTubeSeek(api_key="ASYNCKEY")
-        backend = fake_dataapi.instances[-1]
-
-        playlist = await yt.playlist("PLdataplaylist001")
-        assert playlist.id == "PLdataplaylist001"
-        assert playlist.title == "API Playlist"
-        assert [v.id for v in playlist.videos] == ["apivid00001"]
-        assert playlist.has_more is True
-        assert backend.calls[-1] == ("playlist", "PLdataplaylist001", True)
-
-        page2 = await playlist.next_page()
-        assert page2.id == "PLdataplaylist001"
-        assert page2.title == "API Playlist"
-        assert page2.video_count == 2
-        assert [v.id for v in page2.videos] == ["apivid00002"]
-        assert page2.videos[0].playlist_id == "PLdataplaylist001"
-        assert page2.videos[0].index == 1  # start_index from template._next_index
-        assert page2.has_more is False
-        assert await page2.next_page() is None
-        assert backend.calls[-1] == ("playlist_page", "PLdataplaylist001", "PL_NEXT", True)
-
-        backend.calls.clear()
-        limited = await yt.playlist("PLdataplaylist001", limit=2, enrich=False)
-        assert [v.id for v in limited.videos] == ["apivid00001", "apivid00002"]
-        assert limited.has_more is False
-        assert backend.calls[0] == ("playlist", "PLdataplaylist001", False)
-        assert backend.calls[1] == ("playlist_page", "PLdataplaylist001", "PL_NEXT", False)
-
-        await yt.aclose()
-
-    run(main())
-
-
-def test_async_dataapi_trending_and_errors(fake_dataapi):
-    async def main():
-        yt = AsyncTubeSeek(api_key="ASYNCKEY", region="LK")
-        backend = fake_dataapi.instances[-1]
-
-        page = await yt.trending()
-        assert [v.id for v in page] == ["apivid00001"]
-        assert page.has_more is True
-        assert backend.calls[-1] == ("trending", "LK", None)
-
-        page2 = await page.next_page()
-        assert [v.id for v in page2] == ["apivid00002"]
-        assert page2.has_more is False
-        assert backend.calls[-1] == ("trending", "LK", "TREND_NEXT")
-
-        limited = await yt.trending("US", limit=2)
-        assert [v.id for v in limited] == ["apivid00001", "apivid00002"]
-        assert limited.has_more is False
-
-        # Backend exceptions propagate unchanged through asyncio.to_thread.
-        def boom(*args, **kwargs):
-            raise InvalidAPIKeyError("bad key", status_code=400, reason="API_KEY_INVALID")
-
-        backend.search_page = boom
-        with pytest.raises(InvalidAPIKeyError):
-            await yt.search("x")
-
-        await yt.aclose()
-
-    run(main())
-
-
-def test_async_dataapi_closes_backend_on_context_exit(fake_dataapi):
-    async def main():
-        async with AsyncTubeSeek(api_key="ASYNCKEY") as yt:
-            await yt.video("apivid00001")
-            backend = fake_dataapi.instances[-1]
-            assert backend.closed is False
-        assert backend.closed is True
-        assert yt.backend == "dataapi"
 
     run(main())

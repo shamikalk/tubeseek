@@ -10,10 +10,12 @@ JSON tree looking for the renderer keys they understand rather than relying on a
 
 from __future__ import annotations
 
+import json
 import re
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from .models import Channel, Playlist, Thumbnail, Video
+from .models import Caption, Channel, Playlist, Thumbnail, Video
 from .utils import (
     humanize_time_ago,
     parse_count,
@@ -766,8 +768,55 @@ def parse_playlist_browse(
     return playlist
 
 
+def _parse_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_bool(value: Any) -> Optional[bool]:
+    return value if isinstance(value, bool) else None
+
+
+def _handle_from_url(url: Any) -> Optional[str]:
+    """Extract ``@handle`` from a YouTube profile/channel URL."""
+    if not isinstance(url, str):
+        return None
+    match = re.search(r"(?:youtube\.com)?/(@[^/?#]+)", url)
+    return match.group(1) if match else None
+
+
+def _parse_captions(data: Any) -> List[Caption]:
+    """Parse ``captions.playerCaptionsTracklistRenderer.captionTracks`` if present."""
+    renderer = (data.get("captions") or {}).get("playerCaptionsTracklistRenderer") or {}
+    tracks = renderer.get("captionTracks") or []
+    captions: List[Caption] = []
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        language = track.get("languageCode")
+        if not language:
+            continue
+        name = text_of(track.get("name")) or track.get("displayName")
+        kind = track.get("kind")
+        captions.append(
+            Caption(
+                language_code=str(language),
+                name=str(name) if name else None,
+                kind=str(kind) if kind else None,
+                is_auto_generated=(str(kind).lower() == "asr")
+                or ("auto-generated" in str(name).lower()),
+                url=track.get("baseUrl"),
+            )
+        )
+    return captions
+
+
 def parse_player(data: Any, video_id: str) -> Optional[Video]:
-    """Parse a ``/player`` response into a fully populated :class:`Video`."""
+    """Parse a ``/player`` response (or the watch page's ``ytInitialPlayerResponse``)."""
     details = data.get("videoDetails") or {}
     if not details:
         return None
@@ -777,36 +826,41 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
     title = details.get("title") or text_of(micro.get("title")) or ""
     channel_id = details.get("channelId") or micro.get("externalChannelId")
     author = details.get("author") or micro.get("ownerChannelName") or ""
-    channel = Channel(id=channel_id, title=author) if (channel_id or author) else None
+    handle = _handle_from_url(micro.get("ownerProfileUrl"))
+    channel = Channel(id=channel_id, title=author, handle=handle) if (channel_id or author or handle) else None
 
     thumbnails = _thumbnails_from(micro.get("thumbnail")) or _thumbnails_from(details.get("thumbnail"))
 
-    length_raw = details.get("lengthSeconds") or micro.get("lengthSeconds")
-    try:
-        duration = int(length_raw) if length_raw is not None else None
-    except (TypeError, ValueError):
-        duration = None
+    length_raw = details.get("lengthSeconds")
+    if length_raw is None:
+        length_raw = micro.get("lengthSeconds")
+    duration = _parse_int(length_raw)
 
     views_raw = details.get("viewCount")
     if views_raw is None:
         views_raw = micro.get("viewCount")
-    try:
-        views = int(views_raw) if views_raw is not None else None
-    except (TypeError, ValueError):
-        views = None
+    views = _parse_int(views_raw)
 
-    like_raw = micro.get("likeCount")
-    try:
-        like_count = int(like_raw) if like_raw is not None else None
-    except (TypeError, ValueError):
-        like_count = None
+    like_count = _parse_int(micro.get("likeCount"))
 
     published_at = parse_iso_datetime(micro.get("publishDate") or micro.get("uploadDate"))
 
     live_details = micro.get("liveBroadcastDetails") or {}
     is_live_now = bool(live_details.get("isLiveNow"))
     is_live_content = bool(details.get("isLiveContent"))
-    is_live = is_live_now or (is_live_content and duration in (0, None) and not micro.get("uploadDate"))
+    start_at = parse_iso_datetime(live_details.get("startTimestamp"))
+    is_upcoming = bool(
+        not is_live_now
+        and start_at is not None
+        and start_at > datetime.now(timezone.utc)
+        and "startTimestamp" in live_details
+    )
+    is_live = is_live_now or (
+        is_live_content
+        and not is_upcoming
+        and duration in (0, None)
+        and not micro.get("uploadDate")
+    )
 
     description = details.get("shortDescription")
     if description is None:
@@ -815,8 +869,19 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
     keywords = details.get("keywords")
     keywords = list(keywords) if isinstance(keywords, list) else []
 
+    countries_raw = micro.get("availableCountries")
+    available_countries = (
+        [str(code) for code in countries_raw if isinstance(code, str)]
+        if isinstance(countries_raw, list)
+        else []
+    )
+
+    playable_in_embed = data.get("playableInEmbed")
+    if not isinstance(playable_in_embed, bool):
+        playable_in_embed = micro.get("playableInEmbed") if isinstance(micro.get("playableInEmbed"), bool) else None
+
     return Video(
-        id=details.get("videoId") or video_id,
+        id=details.get("videoId") or micro.get("externalVideoId") or video_id,
         title=title,
         channel=channel,
         thumbnails=thumbnails,
@@ -827,24 +892,206 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
         published_at=published_at,
         description=description,
         is_live=is_live,
+        is_upcoming=is_upcoming,
         badges=[],
         keywords=keywords,
         category=micro.get("category"),
         like_count=like_count,
+        is_live_content=is_live_content,
+        is_family_safe=_parse_bool(micro.get("isFamilySafe")),
+        is_unlisted=_parse_bool(micro.get("isUnlisted")),
+        is_embeddable=playable_in_embed,
+        available_countries=available_countries,
+        captions=_parse_captions(data),
         raw=data,
     )
 
 
+# --------------------------------------------------------------------------- watch page fallback
+
+
+def _scan_json_object(text: str, start: int) -> Optional[dict]:
+    """Parse the JSON object that starts at ``text[start] == '{'``, honouring strings/escapes."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    parsed = json.loads(text[start : index + 1])
+                except ValueError:
+                    return None
+                return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def extract_json_assignment(html: str, marker: str) -> Optional[dict]:
+    """Extract a JSON object assigned in an HTML page (e.g. ``ytInitialPlayerResponse = {...}``)."""
+    if not isinstance(html, str) or not html:
+        return None
+    search_from = 0
+    while True:
+        hit = html.find(marker, search_from)
+        if hit == -1:
+            return None
+        brace = html.find("{", hit + len(marker), hit + len(marker) + 64)
+        if brace == -1:
+            search_from = hit + len(marker)
+            continue
+        parsed = _scan_json_object(html, brace)
+        if parsed is not None:
+            return parsed
+        search_from = brace + 1
+
+
+def _parse_watch_date(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    for fmt in ("%b %d, %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(value.strip(), fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def parse_watch_initial_data(data: Any, video_id: str) -> Optional[Video]:
+    """Parse partial video metadata from the watch page's ``ytInitialData`` blob."""
+    primary = find_first(data, "videoPrimaryInfoRenderer") or {}
+    secondary = find_first(data, "videoSecondaryInfoRenderer") or {}
+    if not primary and not secondary:
+        return None
+
+    title = text_of(primary.get("title")) or ""
+    if not title:
+        return None
+
+    owner = ((secondary.get("owner") or {}).get("videoOwnerRenderer")) or {}
+    if not owner:
+        owner = find_first(data, "videoOwnerRenderer") or {}
+    channel = None
+    owner_title = owner.get("title")
+    if isinstance(owner_title, dict):
+        runs = owner_title.get("runs") or []
+        if runs and isinstance(runs[0], dict):
+            name = runs[0].get("text") or ""
+            channel = _channel_from_command(name, runs[0].get("navigationEndpoint")) or (
+                Channel(title=name) if name else None
+            )
+    channel_name = text_of(owner_title) or ""
+    if channel is None and channel_name:
+        channel = Channel(title=channel_name)
+
+    description = text_of(secondary.get("attributedDescription")) or text_of(
+        secondary.get("description")
+    )
+
+    view_renderer = primary.get("viewCount") or {}
+    if isinstance(view_renderer, dict) and isinstance(view_renderer.get("videoViewCountRenderer"), dict):
+        view_renderer = view_renderer["videoViewCountRenderer"]
+    views_text = text_of(view_renderer.get("viewCount")) if isinstance(view_renderer, dict) else None
+    original_views = _parse_int(view_renderer.get("originalViewCount")) if isinstance(view_renderer, dict) else None
+    views = original_views if original_views is not None else parse_count(views_text)
+
+    date_text = text_of(primary.get("dateText"))
+    relative_text = text_of(primary.get("relativeDateText"))
+    published_at = _parse_watch_date(date_text)
+    published_text = relative_text or humanize_time_ago(published_at)
+
+    return Video(
+        id=video_id,
+        title=title,
+        channel=channel,
+        thumbnails=_thumbnails_from(owner.get("thumbnail")),
+        views=views,
+        views_text=views_text,
+        published_at=published_at,
+        published_text=published_text,
+        description=description,
+        raw=data,
+    )
+
+
+def _merge_video(primary: Video, extra: Optional[Video]) -> Video:
+    """Fill gaps in ``primary`` (usually the player response) from a partial fallback."""
+    if extra is None:
+        return primary
+    if not primary.description and extra.description:
+        primary.description = extra.description
+    if not primary.title and extra.title:
+        primary.title = extra.title
+    if primary.views is None and extra.views is not None:
+        primary.views = extra.views
+        primary.views_text = primary.views_text or extra.views_text
+    if primary.published_at is None and extra.published_at is not None:
+        primary.published_at = extra.published_at
+        primary.published_text = primary.published_text or extra.published_text
+    if not primary.published_text and extra.published_text:
+        primary.published_text = extra.published_text
+    if not primary.thumbnails and extra.thumbnails:
+        primary.thumbnails = extra.thumbnails
+    if primary.channel is None and extra.channel is not None:
+        primary.channel = extra.channel
+    elif primary.channel is not None and extra.channel is not None:
+        if not primary.channel.title and extra.channel.title:
+            primary.channel.title = extra.channel.title
+        if not primary.channel.id and extra.channel.id:
+            primary.channel.id = extra.channel.id
+        if not primary.channel.handle and extra.channel.handle:
+            primary.channel.handle = extra.channel.handle
+    return primary
+
+
+def parse_watch_page(html: str, video_id: str) -> Optional[Video]:
+    """Parse a video watch page (``ytInitialPlayerResponse`` / ``ytInitialData``)."""
+    player_data = extract_json_assignment(html, "ytInitialPlayerResponse")
+    video = parse_player(player_data, video_id) if isinstance(player_data, dict) else None
+    initial_data = extract_json_assignment(html, "ytInitialData")
+    fallback = parse_watch_initial_data(initial_data, video_id) if isinstance(initial_data, dict) else None
+    if video is None:
+        return fallback
+    return _merge_video(video, fallback)
+
+
 def parse_oembed(data: dict, video_id: str) -> Video:
-    """Build a minimal :class:`Video` from an oEmbed response (fallback when ``/player`` is blocked)."""
+    """Build a minimal :class:`Video` from an oEmbed response (last-resort fallback)."""
+    author_url = data.get("author_url")
+    handle = _handle_from_url(author_url)
+    channel_id = None
+    if isinstance(author_url, str):
+        match = re.search(r"youtube\.com/channel/(UC[\w-]{22})", author_url)
+        if match:
+            channel_id = match.group(1)
+    thumbnail_url = data.get("thumbnail_url")
+    thumbnails: List[Thumbnail] = []
+    if thumbnail_url:
+        thumbnails.append(
+            Thumbnail(
+                url=thumbnail_url,
+                width=_parse_int(data.get("thumbnail_width")),
+                height=_parse_int(data.get("thumbnail_height")),
+            )
+        )
     return Video(
         id=video_id,
         title=data.get("title") or "",
-        channel=Channel(
-            title=data.get("author_name") or "",
-            handle=None,
-        ),
-        thumbnails=[Thumbnail(url=data["thumbnail_url"])] if data.get("thumbnail_url") else [],
+        channel=Channel(title=data.get("author_name") or "", id=channel_id, handle=handle),
+        thumbnails=thumbnails,
         raw=data,
     )
 

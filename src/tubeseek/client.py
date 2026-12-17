@@ -8,10 +8,7 @@ from typing import Any, Iterable, List, Optional, Tuple
 
 import httpx
 
-from ._dataapi import DataAPIBackend
 from .errors import (
-    BackendNotSupportedError,
-    ConfigurationError,
     HTTPError,
     InvalidInputError,
     NetworkError,
@@ -30,17 +27,24 @@ from .parsing import (
     parse_related_response,
     parse_search_response,
     parse_suggestions,
+    parse_watch_page,
 )
 from .utils import extract_playlist_id, extract_video_id, parse_channel_ref
 
 INNERTUBE_BASE = "https://www.youtube.com/youtubei/v1"
 YOUTUBE_BASE = "https://www.youtube.com"
+WATCH_URL = f"{YOUTUBE_BASE}/watch"
 SUGGEST_URL = "https://suggestqueries-clients6.youtube.com/complete/search"
 OEMBED_URL = "https://www.youtube.com/oembed"
 INNERTUBE_CLIENT_VERSION = "2.20240726.00.00"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+# Used only for the watch-page fallback: YouTube serves the full structured player data in the
+# HTML (ytInitialPlayerResponse) to crawlers even when /player asks a browser to sign in.
+WATCH_PAGE_USER_AGENT = (
+    "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
 )
 
 # ``params`` values for the tabs of a channel page (base64 protobuf understood by /browse).
@@ -54,7 +58,6 @@ _RETRY_STATUSES = (429, 500, 502, 503, 504)
 _CANONICAL_CHANNEL_RE = re.compile(
     r'<link rel="canonical" href="https://www\.youtube\.com/channel/(UC[\w-]{22})"'
 )
-_VALID_BACKENDS = ("auto", "innertube", "dataapi")
 
 
 def _filter_shorts(items: List[Any], include_shorts: bool) -> List[Any]:
@@ -64,17 +67,12 @@ def _filter_shorts(items: List[Any], include_shorts: bool) -> List[Any]:
 
 
 class TubeSeek:
-    """Search YouTube — videos, channels, playlists, shorts, suggestions and more.
+    """Search YouTube and fetch video, channel and playlist metadata — no API key needed.
 
-    By default the client talks to YouTube's public web ("Innertube") endpoints, so **no API key
-    is required**. Pass ``api_key=...`` to switch to the official YouTube Data API v3 for the
-    operations it supports (search, video, channel, playlist, trending); keyless helper endpoints
-    (suggestions, related videos, channel tabs) keep working the same way.
+    The client talks to YouTube's public web (Innertube) endpoints, the same ones the YouTube
+    website uses. No API key, account or quota is required.
 
     Args:
-        api_key: Optional YouTube Data API v3 key.
-        backend: ``"auto"`` (default: Data API when ``api_key`` is given, otherwise Innertube),
-            ``"innertube"`` or ``"dataapi"``.
         language: Content language (``hl``), e.g. ``"en"``, ``"si"``, ``"ja"``.
         region: Content region (``gl``), e.g. ``"US"``, ``"LK"``, ``"GB"``.
         timeout: Per-request timeout in seconds.
@@ -85,17 +83,16 @@ class TubeSeek:
 
     Example:
         >>> from tubeseek import TubeSeek
-        >>> yt = TubeSeek()
-        >>> results = yt.search("lofi hip hop", limit=10)
-        >>> for video in results.videos:
-        ...     print(video.title, video.url)
+        >>> with TubeSeek() as yt:
+        ...     results = yt.search("lofi hip hop", limit=10)
+        ...     print(results.videos, results.live, results.playlists, results.channels)
+        ...     video = yt.video("dQw4w9WgXcQ")
+        ...     print(video.title, video.timestamp, video.channel.title)
     """
 
     def __init__(
         self,
         *,
-        api_key: Optional[str] = None,
-        backend: str = "auto",
         language: str = "en",
         region: str = "US",
         timeout: float = 10.0,
@@ -104,17 +101,9 @@ class TubeSeek:
         user_agent: Optional[str] = None,
         http_client: Optional[httpx.Client] = None,
     ):
-        if backend not in _VALID_BACKENDS:
-            raise InvalidInputError(f"backend must be one of {_VALID_BACKENDS}, got {backend!r}")
-        if backend == "dataapi" and not api_key:
-            raise ConfigurationError(
-                "backend='dataapi' requires api_key=... (a YouTube Data API v3 key). "
-                "Omit both to use the keyless default backend."
-            )
         if max_retries < 0:
             raise InvalidInputError("max_retries must be >= 0")
 
-        self.api_key = api_key
         self.language = language
         self.region = region
         self.timeout = timeout
@@ -122,28 +111,12 @@ class TubeSeek:
         self.retry_backoff = retry_backoff
         self.user_agent = user_agent or DEFAULT_USER_AGENT
 
-        if backend == "auto":
-            self.backend = "dataapi" if api_key else "innertube"
-        else:
-            self.backend = backend
-
         self._owns_http = http_client is None
         self._http = http_client or httpx.Client(
             timeout=timeout,
             follow_redirects=True,
             headers=self._default_headers(),
         )
-        self._api: Optional[DataAPIBackend] = None
-        if self.backend == "dataapi" and api_key:
-            self._api = DataAPIBackend(
-                api_key,
-                language=language,
-                region=region,
-                timeout=timeout,
-                max_retries=max_retries,
-                retry_backoff=retry_backoff,
-                http_client=http_client,
-            )
         self._channel_id_cache: dict = {}
 
     # ------------------------------------------------------------------ lifecycle / transport
@@ -162,8 +135,6 @@ class TubeSeek:
         """Release network resources (safe to call multiple times)."""
         if self._owns_http:
             self._http.close()
-        if self._api is not None:
-            self._api.close()
 
     def __enter__(self) -> "TubeSeek":
         return self
@@ -254,7 +225,6 @@ class TubeSeek:
         features: Optional[Iterable[str]] = None,
         limit: Optional[int] = None,
         include_shorts: bool = True,
-        enrich: bool = True,
     ) -> SearchResults:
         """Search YouTube for ``query``.
 
@@ -273,12 +243,10 @@ class TubeSeek:
             limit: Maximum number of results to collect (auto-paginates). ``None`` returns the
                 first page (~20 results) and lets you call :meth:`SearchResults.next_page`.
             include_shorts: Set to ``False`` to drop Shorts from the results.
-            enrich: Data API backend only — fetch durations / exact view counts for videos
-                with one extra (cheap) request.
 
         Returns:
-            A :class:`SearchResults` page. Use ``.videos``, ``.channels``, ``.playlists``,
-            ``.shorts`` or iterate over all items.
+            A :class:`SearchResults` page. Use ``.videos``, ``.live``, ``.shorts``,
+            ``.channels``, ``.playlists`` (aliases ``.accounts`` / ``.lists``) or ``.all``.
         """
         if not isinstance(query, str) or not query.strip():
             raise InvalidInputError("query must be a non-empty string")
@@ -292,45 +260,22 @@ class TubeSeek:
         else:
             feature_list = list(features)
 
-        if self.backend == "dataapi" and self._api is not None:
-            api = self._api
+        params = encode_search_params(
+            type=type, sort=sort, date=date, duration=duration, features=feature_list
+        )
 
-            def fetch(token: Optional[str]) -> SearchResults:
-                items, next_token, estimated = api.search_page(
-                    query,
-                    type=type,
-                    sort=sort,
-                    date=date,
-                    duration=duration,
-                    features=feature_list,
-                    enrich=enrich,
-                    page_token=token,
-                )
-                items = _filter_shorts(items, include_shorts)
-                return SearchResults(
-                    items, continuation=next_token, estimated=estimated, fetch_next=fetch
-                )
-
-            page = fetch(None)
-        else:
-            params = encode_search_params(
-                type=type, sort=sort, date=date, duration=duration, features=feature_list
+        def fetch(token: Optional[str]) -> SearchResults:
+            body: dict = {"continuation": token} if token else {"query": query}
+            if not token and params:
+                body["params"] = params
+            data = self._post("search", body)
+            items, next_token, estimated = parse_search_response(data)
+            items = _filter_shorts(items, include_shorts)
+            return SearchResults(
+                items, continuation=next_token, estimated=estimated, fetch_next=fetch
             )
 
-            def fetch(token: Optional[str]) -> SearchResults:
-                body: dict = {"continuation": token} if token else {"query": query}
-                if not token and params:
-                    body["params"] = params
-                data = self._post("search", body)
-                items, next_token, estimated = parse_search_response(data)
-                items = _filter_shorts(items, include_shorts)
-                return SearchResults(
-                    items, continuation=next_token, estimated=estimated, fetch_next=fetch
-                )
-
-            page = fetch(None)
-
-        return self._expand(page, limit)  # type: ignore[return-value]
+        return self._expand(fetch(None), limit)  # type: ignore[return-value]
 
     def search_videos(
         self,
@@ -342,7 +287,6 @@ class TubeSeek:
         features: Optional[Iterable[str]] = None,
         limit: Optional[int] = None,
         include_shorts: bool = True,
-        enrich: bool = True,
     ) -> SearchResults:
         """Search only videos. See :meth:`search` for the arguments."""
         return self.search(
@@ -354,20 +298,15 @@ class TubeSeek:
             features=features,
             limit=limit,
             include_shorts=include_shorts,
-            enrich=enrich,
         )
 
-    def search_channels(
-        self, query: str, *, limit: Optional[int] = None, enrich: bool = True
-    ) -> SearchResults:
+    def search_channels(self, query: str, *, limit: Optional[int] = None) -> SearchResults:
         """Search only channels. See :meth:`search` for the arguments."""
-        return self.search(query, type="channel", limit=limit, enrich=enrich)
+        return self.search(query, type="channel", limit=limit)
 
-    def search_playlists(
-        self, query: str, *, limit: Optional[int] = None, enrich: bool = True
-    ) -> SearchResults:
+    def search_playlists(self, query: str, *, limit: Optional[int] = None) -> SearchResults:
         """Search only playlists. See :meth:`search` for the arguments."""
-        return self.search(query, type="playlist", limit=limit, enrich=enrich)
+        return self.search(query, type="playlist", limit=limit)
 
     def suggest(
         self, query: str, *, language: Optional[str] = None, region: Optional[str] = None
@@ -390,11 +329,13 @@ class TubeSeek:
     # ------------------------------------------------------------------ videos
 
     def video(self, video: str) -> Video:
-        """Fetch full details for a video (id or URL): description, keywords, exact dates, likes."""
-        video_id = extract_video_id(video)
-        if self.backend == "dataapi" and self._api is not None:
-            return self._api.video(video_id)
+        """Fetch full details for a video id or URL.
 
+        Tries YouTube's ``/player`` endpoint first. When YouTube asks that endpoint to sign in
+        (a common bot check), the public watch page is parsed instead, and if even that fails the
+        video's oEmbed metadata is returned as a last resort.
+        """
+        video_id = extract_video_id(video)
         data = self._post(
             "player", {"videoId": video_id, "contentCheckOk": True, "racyCheckOk": True}
         )
@@ -403,6 +344,25 @@ class TubeSeek:
             return parsed
 
         reason = ((data.get("playabilityStatus") or {}).get("reason")) or "Video unavailable"
+
+        # Fallback 1: parse the public watch page (ytInitialPlayerResponse / ytInitialData).
+        try:
+            response = self._request(
+                "GET",
+                WATCH_URL,
+                params={"v": video_id, "hl": self.language, "gl": self.region},
+                headers={
+                    "User-Agent": WATCH_PAGE_USER_AGENT,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                },
+            )
+            parsed = parse_watch_page(response.text, video_id)
+            if parsed is not None:
+                return parsed
+        except (HTTPError, NetworkError):
+            pass
+
+        # Fallback 2: oEmbed (title, author and thumbnail only).
         try:
             response = self._get(
                 OEMBED_URL,
@@ -460,9 +420,6 @@ class TubeSeek:
     def channel(self, channel: str) -> Channel:
         """Fetch a channel by id (``UC...``), handle (``@name``), URL or channel name."""
         kind, value = parse_channel_ref(channel)
-        if self.backend == "dataapi" and self._api is not None:
-            return self._api.channel(kind, value)
-
         channel_id = self._resolve_channel_id(kind, value)
         data = self._post("browse", {"browseId": channel_id})
         parsed = parse_channel_browse(data, channel_id)
@@ -501,62 +458,28 @@ class TubeSeek:
 
     # ------------------------------------------------------------------ playlists
 
-    def playlist(
-        self, playlist: str, *, limit: Optional[int] = None, enrich: bool = True
-    ) -> Playlist:
+    def playlist(self, playlist: str, *, limit: Optional[int] = None) -> Playlist:
         """Fetch a playlist (id or URL) with its videos.
 
-        By default the first page of videos (~100 items on the keyless backend, 50 on the Data
-        API) is loaded; pass ``limit`` to auto-paginate, or call :meth:`Playlist.next_page`.
+        By default the first page of videos (~100 items) is loaded; pass ``limit`` to
+        auto-paginate, or call :meth:`Playlist.next_page`.
         """
         playlist_id = extract_playlist_id(playlist)
 
-        if self.backend == "dataapi" and self._api is not None:
-            api = self._api
-            initial = api.playlist(playlist_id, enrich=enrich)
+        def fetch(token: Optional[str], start_index: int, template: Optional[Playlist]) -> Playlist:
+            if token:
+                data = self._post("browse", {"continuation": token})
+            else:
+                data = self._post("browse", {"browseId": f"VL{playlist_id}"})
+            page = parse_playlist_browse(
+                data, playlist_id, start_index=start_index, template=template
+            )
+            page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
+            return page
 
-            def fetch(token: Optional[str], start_index: int, template: Playlist) -> Playlist:
-                videos, next_token = api.playlist_page(playlist_id, token, enrich=enrich)
-                for offset, video in enumerate(videos):
-                    video.playlist_id = playlist_id
-                    video.index = start_index + offset
-                page = Playlist(
-                    id=template.id,
-                    title=template.title,
-                    channel=template.channel,
-                    thumbnails=list(template.thumbnails),
-                    video_count=template.video_count,
-                    video_count_text=template.video_count_text,
-                    views=template.views,
-                    views_text=template.views_text,
-                    updated_text=template.updated_text,
-                    description=template.description,
-                    videos=videos,
-                    continuation=next_token,
-                    _next_index=start_index + len(videos),
-                    raw=template.raw,
-                )
-                page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
-                return page
-
-            initial._fetch_next = lambda tok, start, _t=initial: fetch(tok, start, _t)
-            result = initial
-        else:
-
-            def fetch(token: Optional[str], start_index: int, template: Optional[Playlist]) -> Playlist:
-                if token:
-                    data = self._post("browse", {"continuation": token})
-                else:
-                    data = self._post("browse", {"browseId": f"VL{playlist_id}"})
-                page = parse_playlist_browse(
-                    data, playlist_id, start_index=start_index, template=template
-                )
-                page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
-                return page
-
-            result = fetch(None, 0, None)
-            if not result.title and not result.videos and not result.continuation:
-                raise NotFoundError(f"Playlist {playlist!r} was not found.")
+        result = fetch(None, 0, None)
+        if not result.title and not result.videos and not result.continuation:
+            raise NotFoundError(f"Playlist {playlist!r} was not found.")
 
         if limit is not None:
             if limit < 0:
@@ -574,26 +497,3 @@ class TubeSeek:
             result._fetch_next = page._fetch_next
             result._next_index = page._next_index
         return result
-
-    # ------------------------------------------------------------------ trending
-
-    def trending(self, region: Optional[str] = None, *, limit: Optional[int] = None) -> Page:
-        """Most popular videos for a region.
-
-        Requires the official YouTube Data API backend (``TubeSeek(api_key="...")``): YouTube
-        retired the keyless Trending feed, so this raises :class:`BackendNotSupportedError` on the
-        Innertube backend.
-        """
-        if self.backend != "dataapi" or self._api is None:
-            raise BackendNotSupportedError(
-                "trending() needs the official YouTube Data API backend. Create the client with "
-                "TubeSeek(api_key='YOUR_API_KEY') to use it — YouTube no longer exposes a keyless "
-                "Trending feed."
-            )
-        api = self._api
-
-        def fetch(token: Optional[str]) -> Page:
-            items, next_token = api.trending(region or self.region, page_token=token)
-            return Page(items, continuation=next_token, fetch_next=fetch)
-
-        return self._expand(fetch(None), limit)  # type: ignore[return-value]

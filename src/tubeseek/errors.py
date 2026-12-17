@@ -13,10 +13,6 @@ class InvalidInputError(TubeSeekError, ValueError):
     """Raised when a caller passes something that is not a valid search option, id or URL."""
 
 
-class ConfigurationError(TubeSeekError):
-    """Raised when the client is configured in an impossible way (e.g. dataapi backend without a key)."""
-
-
 class NotFoundError(TubeSeekError):
     """Raised when a video, channel or playlist cannot be found."""
 
@@ -39,29 +35,8 @@ class NetworkError(TubeSeekError):
 
 
 class RateLimitError(HTTPError):
-    """Raised when YouTube or the Data API keeps rate limiting the client after all retries."""
+    """Raised when YouTube keeps rate limiting the client after all retries."""
 
 
 class ParseError(TubeSeekError):
     """Raised when a response from YouTube does not look like something we can understand."""
-
-
-class APIError(TubeSeekError):
-    """Raised when the official YouTube Data API returns an error."""
-
-    def __init__(self, message: str, *, status_code: Optional[int] = None, reason: Optional[str] = None):
-        super().__init__(message)
-        self.status_code = status_code
-        self.reason = reason
-
-
-class QuotaExceededError(APIError):
-    """Raised when the YouTube Data API daily quota has been exhausted."""
-
-
-class InvalidAPIKeyError(APIError):
-    """Raised when the YouTube Data API rejects the configured API key."""
-
-
-class BackendNotSupportedError(TubeSeekError):
-    """Raised when a method is not available on the active backend."""

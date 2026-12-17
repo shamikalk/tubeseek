@@ -1,4 +1,4 @@
-"""Basic synchronous usage of tubeseek — no API key required.
+"""Basic synchronous usage of tubeseek — no API key required (yt-search style).
 
 Run with:  python examples/basic.py
 """
@@ -21,6 +21,14 @@ def main() -> None:
         for video in results.videos:
             print(f"  - {video.title} | {video.channel_title} | {video.duration_text} | {video.url}")
 
+        # yt-search style groups on any search
+        grouped = yt.search("lofi hip hop")
+        print(
+            f"\nGrouped results: {len(grouped.videos)} videos, {len(grouped.live)} live, "
+            f"{len(grouped.shorts)} shorts, {len(grouped.channels)} channels, "
+            f"{len(grouped.playlists)} playlists, {len(grouped.all)} all"
+        )
+
         # 2. Paginate manually
         page = yt.search("python tutorial")
         print(f"\nFirst page: {len(page)} results, has_more={page.has_more}")
@@ -38,6 +46,12 @@ def main() -> None:
         print(f"  Views: {video.views_text} | Duration: {video.duration_text} | Likes: {video.like_count}")
         print(f"  Published: {video.published_at} ({video.published_text})")
         print(f"  Keywords: {video.keywords[:5]}")
+        print(f"  Category: {video.category} | Captions: {len(video.captions)} | Countries: {len(video.available_countries)}")
+        print(
+            f"  yt-search aliases: video_id={video.video_id}, seconds={video.seconds}, "
+            f"timestamp={video.timestamp}, ago={video.ago!r}, genre={video.genre!r}, "
+            f"author={video.author.title if video.author else None!r}, image={video.image}"
+        )
 
         # 5. Related videos
         related = yt.related("QHGrpDSp-1Y", limit=5)

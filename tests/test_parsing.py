@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -22,6 +23,11 @@ from conftest import (
     SEARCH_PAGE_1,
     SEARCH_PAGE_2,
     VIDEO_RENDERER,
+    WATCH_INITIAL_DATA,
+    WATCH_INITIAL_DATA_ONLY,
+    WATCH_INITIAL_DATA_ONLY_HTML,
+    WATCH_PAGE_HTML,
+    WATCH_PLAYER_RESPONSE,
     channel_command,
     make_channel_renderer,
     make_lockup_playlist,
@@ -33,8 +39,9 @@ from conftest import (
     text,
 )
 
-from tubeseek.models import Channel, Playlist, Thumbnail, Video
+from tubeseek.models import Caption, Channel, Playlist, Thumbnail, Video
 from tubeseek.parsing import (
+    extract_json_assignment,
     find_all,
     find_continuation,
     find_first,
@@ -52,6 +59,8 @@ from tubeseek.parsing import (
     parse_shorts_lockup,
     parse_suggestions,
     parse_video_renderer,
+    parse_watch_initial_data,
+    parse_watch_page,
     text_of,
     walk,
 )
@@ -848,3 +857,210 @@ def test_parse_suggestions():
     assert parse_suggestions('["only-one"]') == []
     assert parse_suggestions('["q", "not a list"]') == []
     assert parse_suggestions("callback([\"q\", [[\"x\", 0]]]);") == ["x"]
+
+
+# --------------------------------------------------------------------------- expanded player metadata
+
+
+def test_parse_player_expanded_metadata():
+    video = parse_player(WATCH_PLAYER_RESPONSE, "watch000001")
+    assert video.id == "watch000001"
+    assert video.channel == Channel(id=CHANNEL_E, title="Watch Channel", handle="@watchhandle")
+    assert video.thumbnail_url == "https://i.ytimg.com/vi/watch000001/maxresdefault.jpg"
+    assert video.duration == 872
+    assert video.views == 85405
+    assert video.like_count == 1496
+    assert video.category == "Music"
+    assert video.genre == "music"
+    assert video.is_family_safe is True
+    assert video.is_unlisted is False
+    assert video.is_embeddable is True
+    assert video.is_live_content is False
+    assert video.available_countries == ["US", "LK"]
+    assert video.captions == [
+        Caption(
+            language_code="en",
+            name="English",
+            kind=None,
+            is_auto_generated=False,
+            url="https://www.youtube.com/api/timedtext?v=watch000001&lang=en",
+        ),
+        Caption(
+            language_code="si",
+            name="Sinhala (auto-generated)",
+            kind="asr",
+            is_auto_generated=True,
+            url="https://www.youtube.com/api/timedtext?v=watch000001&lang=si&kind=asr",
+        ),
+    ]
+
+
+def test_parse_player_owner_handle_and_bool_parsing():
+    data = {
+        "videoDetails": {
+            "videoId": "vid00000042",
+            "title": "T",
+            "author": "A",
+            "shortDescription": "D",
+            "lengthSeconds": "10",
+            "isLiveContent": True,
+        },
+        "microformat": {
+            "playerMicroformatRenderer": {
+                "ownerProfileUrl": "http://www.youtube.com/@deepmelodyyy",
+                "isFamilySafe": "yes",  # not a bool -> ignored
+                "isUnlisted": True,
+                "playableInEmbed": "no",
+                "availableCountries": ["US", 1, None, "LK"],
+                "liveBroadcastDetails": {"isLiveNow": False, "startTimestamp": "2999-01-01T00:00:00Z"},
+            }
+        },
+        "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": "bad"}},
+    }
+    video = parse_player(data, "vid00000042")
+    assert video.channel.handle == "@deepmelodyyy"
+    assert video.is_family_safe is None
+    assert video.is_unlisted is True
+    assert video.is_embeddable is None
+    assert video.available_countries == ["US", "LK"]
+    assert video.captions == []
+    assert video.is_upcoming is True
+    assert video.is_live is False
+    # No publish/upload date -> no published_at/text
+    assert video.published_at is None
+    assert video.published_text is None
+
+
+def test_parse_player_upcoming_broadcast_is_not_live():
+    data = {
+        "videoDetails": {
+            "videoId": "upcom000001",
+            "title": "Premiere",
+            "author": "Channel",
+            "lengthSeconds": "0",
+            "isLiveContent": True,
+        },
+        "microformat": {
+            "playerMicroformatRenderer": {
+                "liveBroadcastDetails": {
+                    "isLiveNow": False,
+                    "startTimestamp": "2999-01-01T00:00:00Z",
+                }
+            }
+        },
+    }
+    video = parse_player(data, "upcom000001")
+    assert video.is_upcoming is True
+    assert video.is_live is False
+
+
+def test_parse_player_top_level_playable_in_embed_wins():
+    data = {
+        "videoDetails": {"videoId": "v", "title": "T"},
+        "microformat": {"playerMicroformatRenderer": {"playableInEmbed": False}},
+        "playableInEmbed": True,
+    }
+    assert parse_player(data, "v").is_embeddable is True
+
+
+# --------------------------------------------------------------------------- watch page parsing
+
+
+def test_extract_json_assignment_handles_strings_escapes_and_noise():
+    html = (
+        "<html><script>var x = 1;</script>"
+        '<script>var ytInitialPlayerResponse = {"a": "brace } { \\" still string", "b": {"c": [1, 2, {}]}};'
+        "var other = 2;</script></html>"
+    )
+    assert extract_json_assignment(html, "ytInitialPlayerResponse") == {
+        "a": 'brace } { " still string',
+        "b": {"c": [1, 2, {}]},
+    }
+    assert extract_json_assignment(html, "missing") is None
+    assert extract_json_assignment("", "ytInitialPlayerResponse") is None
+    # Broken JSON after a marker is skipped and a later valid assignment is used.
+    html2 = 'ytInitialPlayerResponse = {"broken": ; ytInitialPlayerResponse = {"ok": true};'
+    assert extract_json_assignment(html2, "ytInitialPlayerResponse") == {"ok": True}
+    # A marker without any following object returns None.
+    assert extract_json_assignment("ytInitialData = nothing here", "ytInitialData") is None
+
+
+def test_parse_watch_initial_data():
+    video = parse_watch_initial_data(WATCH_INITIAL_DATA, "watch000001")
+    assert video.id == "watch000001"
+    assert video.title == "Watch Video"
+    assert video.views == 85405
+    assert video.views_text == "85,405 views"
+    assert video.channel == Channel(id=CHANNEL_E, title="Watch Channel", handle="@watchhandle")
+    assert video.description == "Watch description from initial data"
+    assert video.published_at == datetime(2024, 1, 15, tzinfo=timezone.utc)
+    assert video.published_text == "2 years ago"
+    assert video.duration is None
+    assert video.thumbnail_url == "https://yt3.ggpht.com/watchowner=s48"
+
+    assert parse_watch_initial_data({}, "v") is None
+    assert parse_watch_initial_data({"videoPrimaryInfoRenderer": {"title": runs_text("")}}, "v") is None
+
+
+def test_parse_watch_page_player_and_initial_data_merged():
+    video = parse_watch_page(WATCH_PAGE_HTML, "watch000001")
+    assert video.title == "Watch Video"
+    assert video.duration == 872
+    # Player response wins where both exist.
+    assert video.description == "Watch description"
+    assert video.views == 85405
+    assert video.channel == Channel(id=CHANNEL_E, title="Watch Channel", handle="@watchhandle")
+    assert video.captions[0].language_code == "en"
+
+
+def test_parse_watch_page_player_fills_missing_fields_from_initial_data():
+    player = {
+        "videoDetails": {"videoId": "watch000001", "title": "Watch Video", "lengthSeconds": "60"},
+    }
+    html = f"<script>var ytInitialPlayerResponse = {json.dumps(player)}; var ytInitialData = {json.dumps(WATCH_INITIAL_DATA)};</script>"
+    video = parse_watch_page(html, "watch000001")
+    assert video.duration == 60
+    assert video.title == "Watch Video"
+    assert video.views == 85405
+    assert video.channel == Channel(id=CHANNEL_E, title="Watch Channel", handle="@watchhandle")
+    assert video.description == "Watch description from initial data"
+    assert video.published_at == datetime(2024, 1, 15, tzinfo=timezone.utc)
+    assert video.published_text == "2 years ago"
+    assert video.thumbnail_url == "https://yt3.ggpht.com/watchowner=s48"
+
+
+def test_parse_watch_page_fallbacks():
+    video = parse_watch_page(WATCH_INITIAL_DATA_ONLY_HTML, "oembed00001")
+    assert video.title == "Initial Data Video"
+    assert video.views == 3200
+    assert video.channel == Channel(id=CHANNEL_D, title="Data Owner", handle="@dataowner")
+    assert video.duration is None
+
+    assert parse_watch_page("<html>no data</html>", "v") is None
+    assert parse_watch_page("", "v") is None
+    # Marker present but nothing usable inside.
+    assert parse_watch_page("<script>var ytInitialPlayerResponse = {};</script>", "v") is None
+
+
+def test_parse_oembed_enhanced():
+    data = {
+        "title": "oEmbed Title",
+        "author_name": "oEmbed Author",
+        "author_url": "https://www.youtube.com/@oembedauthor",
+        "thumbnail_url": "https://i.ytimg.com/vi/oembed00001/hqdefault.jpg",
+        "thumbnail_width": 480,
+        "thumbnail_height": 360,
+    }
+    video = parse_oembed(data, "oembed00001")
+    assert video.channel == Channel(title="oEmbed Author", handle="@oembedauthor")
+    assert video.thumbnails == [
+        Thumbnail(url="https://i.ytimg.com/vi/oembed00001/hqdefault.jpg", width=480, height=360)
+    ]
+
+    channel_data = {
+        "title": "T",
+        "author_name": "A",
+        "author_url": "https://www.youtube.com/channel/UC" + "e" * 22,
+    }
+    video = parse_oembed(channel_data, "v")
+    assert video.channel == Channel(title="A", id="UC" + "e" * 22, handle=None)

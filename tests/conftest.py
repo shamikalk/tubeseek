@@ -897,205 +897,202 @@ SUGGEST_JSONP = (
     'window.google.ac.h(["lofi", [["lofi hip hop", 0], ["lofi girl", 0], ["lofi beats", 0]], {}])'
 )
 
-# --------------------------------------------------------------------------- Data API fixtures
-
-_DATA_THUMBS = {
-    "default": {"url": "https://i.ytimg.com/vi/dapivid0001/default.jpg", "width": 120, "height": 90},
-    "high": {"url": "https://i.ytimg.com/vi/dapivid0001/hq.jpg", "width": 480, "height": 360},
-}
+# --------------------------------------------------------------------------- watch page fixtures
 
 
-def _data_video_resource(video_id: str, title: str, *, views: str = "12345", duration: str = "PT1H2M3S") -> dict:
-    return {
-        "kind": "youtube#video",
-        "id": video_id,
-        "snippet": {
-            "title": title,
-            "channelId": CHANNEL_A,
-            "channelTitle": "Channel A",
-            "publishedAt": "2024-01-15T12:30:00Z",
-            "description": "full desc",
-            "tags": ["alpha", "beta"],
-            "liveBroadcastContent": "none",
-            "thumbnails": _DATA_THUMBS,
+def make_watch_html(player_response: Any = None, initial_data: Any = None) -> str:
+    """Build a minimal YouTube watch page embedding the given initial-data blobs."""
+    scripts = []
+    if player_response is not None:
+        scripts.append(
+            "<script>var ytInitialPlayerResponse = "
+            + json.dumps(player_response, ensure_ascii=False)
+            + ";</script>"
+        )
+    if initial_data is not None:
+        scripts.append(
+            "<script>var ytInitialData = " + json.dumps(initial_data, ensure_ascii=False) + ";</script>"
+        )
+    return (
+        "<!DOCTYPE html><html><head><title>YouTube</title></head><body>"
+        + "".join(scripts)
+        + "</body></html>"
+    )
+
+
+WATCH_PLAYER_RESPONSE = {
+    "playabilityStatus": {"status": "OK"},
+    "videoDetails": {
+        "videoId": "watch000001",
+        "title": "Watch Video",
+        "channelId": CHANNEL_E,
+        "author": "Watch Channel",
+        "lengthSeconds": "872",
+        "viewCount": "85405",
+        "shortDescription": "Watch description",
+        "keywords": ["lofi", "beats"],
+        "isLiveContent": False,
+        "thumbnail": {
+            "thumbnails": [
+                {
+                    "url": "https://i.ytimg.com/vi/watch000001/hqdefault.jpg",
+                    "width": 480,
+                    "height": 360,
+                }
+            ]
         },
-        "contentDetails": {"duration": duration},
-        "statistics": {"viewCount": views, "likeCount": "678"},
-    }
-
-
-DATA_VIDEOS = {
-    "dapivid0001": _data_video_resource("dapivid0001", "Data Video One"),
-    "dapivid0002": _data_video_resource("dapivid0002", "Data Video Two", views="999", duration="PT4M"),
-    "dapivid0003": _data_video_resource("dapivid0003", "Data Video Three", views="1", duration="PT1M"),
-    "trendvid001": _data_video_resource("trendvid001", "Trending One", views="1000", duration="PT3M"),
-    "trendvid002": _data_video_resource("trendvid002", "Trending Two", views="2000", duration="PT5M"),
-    "trendvid003": _data_video_resource("trendvid003", "Trending Three", views="3000", duration="PT7M"),
-}
-
-
-def _data_search_item(kind: str, identifier: str, title: str) -> dict:
-    snippet: Dict[str, Any] = {
-        "title": title,
-        "channelId": CHANNEL_A,
-        "channelTitle": "Channel A",
-        "publishedAt": "2024-01-15T12:30:00Z",
-        "description": f"{title} description",
-        "thumbnails": _DATA_THUMBS,
-        "liveBroadcastContent": "none",
-    }
-    key = {"video": "videoId", "channel": "channelId", "playlist": "playlistId"}[kind]
-    return {"kind": "youtube#searchResult", "id": {"kind": f"youtube#{kind}", key: identifier}, "snippet": snippet}
-
-
-DATA_SEARCH_PAGE_1 = {
-    "kind": "youtube#searchListResponse",
-    "nextPageToken": "DATA_PAGE_2",
-    "pageInfo": {"totalResults": 100, "resultsPerPage": 50},
-    "items": [
-        _data_search_item("video", "dapivid0001", "Data Video One"),
-        _data_search_item("channel", CHANNEL_C, "Data Channel"),
-        _data_search_item("playlist", "PLdataplaylist01", "Data Playlist"),
-    ],
-}
-
-DATA_SEARCH_PAGE_2 = {
-    "kind": "youtube#searchListResponse",
-    "pageInfo": {"totalResults": 100, "resultsPerPage": 50},
-    "items": [_data_search_item("video", "dapivid0002", "Data Video Two")],
-}
-
-DATA_CHANNEL_D = {
-    "items": [
-        {
-            "kind": "youtube#channel",
-            "id": CHANNEL_D,
-            "snippet": {
-                "title": "Lofi Girl",
-                "description": "Calming beats",
-                "customUrl": "@LofiGirl",
-                "thumbnails": {
-                    "default": {"url": "https://yt3.ggpht.com/d=s88", "width": 88, "height": 88},
-                    "high": {"url": "https://yt3.ggpht.com/d=s800", "width": 800, "height": 800},
+    },
+    "microformat": {
+        "playerMicroformatRenderer": {
+            "title": text("Watch Video"),
+            "externalChannelId": CHANNEL_E,
+            "ownerChannelName": "Watch Channel",
+            "ownerProfileUrl": "https://www.youtube.com/@watchhandle",
+            "lengthSeconds": "872",
+            "viewCount": "85405",
+            "likeCount": "1496",
+            "publishDate": "2024-01-15T00:00:00Z",
+            "uploadDate": "2024-01-15T00:00:00Z",
+            "category": "Music",
+            "isFamilySafe": True,
+            "isUnlisted": False,
+            "playableInEmbed": True,
+            "availableCountries": ["US", "LK"],
+            "description": text("Micro description"),
+            "thumbnail": {
+                "thumbnails": [
+                    {
+                        "url": "https://i.ytimg.com/vi/watch000001/maxresdefault.jpg",
+                        "width": 1280,
+                        "height": 720,
+                    }
+                ]
+            },
+        }
+    },
+    "captions": {
+        "playerCaptionsTracklistRenderer": {
+            "captionTracks": [
+                {
+                    "baseUrl": "https://www.youtube.com/api/timedtext?v=watch000001&lang=en",
+                    "name": runs_text("English"),
+                    "languageCode": "en",
                 },
-            },
-            "statistics": {
-                "viewCount": "9999999999",
-                "subscriberCount": "15800000",
-                "hiddenSubscriberCount": False,
-                "videoCount": "1234",
-            },
-            "contentDetails": {"relatedPlaylists": {"uploads": "UU" + "d" * 22}},
-            "brandingSettings": {"channel": {"title": "Lofi Girl"}},
+                {
+                    "baseUrl": "https://www.youtube.com/api/timedtext?v=watch000001&lang=si&kind=asr",
+                    "name": runs_text("Sinhala (auto-generated)"),
+                    "languageCode": "si",
+                    "kind": "asr",
+                },
+            ]
         }
-    ]
+    },
 }
 
-DATA_CHANNEL_K = {
-    "items": [
-        {
-            "kind": "youtube#channel",
-            "id": CHANNEL_K,
-            "snippet": {
-                "title": "Custom Channel",
-                "description": "Found via search",
-                "thumbnails": {},
-            },
-            "statistics": {"subscriberCount": "10", "videoCount": "2"},
-        }
-    ]
-}
-
-DATA_CHANNEL_SEARCH = {
-    "items": [
-        _data_search_item("channel", CHANNEL_K, "Custom Channel"),
-    ]
-}
-
-DATA_PLAYLIST = {
-    "items": [
-        {
-            "kind": "youtube#playlist",
-            "id": "PLdataplaylist01",
-            "snippet": {
-                "title": "Data Playlist",
-                "channelId": CHANNEL_A,
-                "channelTitle": "Channel A",
-                "description": "pl desc",
-                "publishedAt": "2024-02-01T00:00:00Z",
-                "thumbnails": _DATA_THUMBS,
-            },
-            "contentDetails": {"itemCount": 3},
-        }
-    ]
-}
-
-
-def _playlist_item_resource(video_id: str, title: str, position: int) -> dict:
-    return {
-        "kind": "youtube#playlistItem",
-        "snippet": {
-            "title": title,
-            "channelId": CHANNEL_A,
-            "videoOwnerChannelId": CHANNEL_A,
-            "videoOwnerChannelTitle": "Channel A",
-            "publishedAt": "2024-03-01T00:00:00Z",
-            "position": position,
-            "resourceId": {"kind": "youtube#video", "videoId": video_id},
-            "thumbnails": _DATA_THUMBS,
-        },
-        "contentDetails": {"videoId": video_id, "videoPublishedAt": "2024-01-15T12:30:00Z"},
-    }
-
-
-DATA_PLAYLIST_ITEMS_PAGE_1 = {
-    "nextPageToken": "DATA_PL_PAGE_2",
-    "items": [
-        _playlist_item_resource("dapivid0001", "Data Video One", 0),
-        _playlist_item_resource("dapivid0002", "Data Video Two", 1),
-    ],
-}
-
-DATA_PLAYLIST_ITEMS_PAGE_2 = {
-    "items": [_playlist_item_resource("dapivid0003", "Data Video Three", 2)],
-}
-
-DATA_TRENDING_PAGE_1 = {
-    "nextPageToken": "TREND_PAGE_2",
-    "items": [DATA_VIDEOS["trendvid001"], DATA_VIDEOS["trendvid002"]],
-}
-
-DATA_TRENDING_PAGE_2 = {"items": [DATA_VIDEOS["trendvid003"]]}
-
-_ERROR_API_KEY_DETAILS_ONLY = {
-    "error": {
-        "code": 400,
-        "message": "API key not valid. Please pass a valid API key.",
-        "details": [
-            {
-                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                "reason": "API_KEY_INVALID",
-                "domain": "googleapis.com",
+WATCH_INITIAL_DATA = {
+    "contents": {
+        "twoColumnWatchNextResults": {
+            "results": {
+                "results": {
+                    "contents": [
+                        {
+                            "videoPrimaryInfoRenderer": {
+                                "title": runs_text("Watch Video"),
+                                "viewCount": {
+                                    "videoViewCountRenderer": {
+                                        "viewCount": runs_text("85,405 views"),
+                                        "originalViewCount": "85405",
+                                    }
+                                },
+                                "dateText": text("Jan 15, 2024"),
+                                "relativeDateText": text("2 years ago"),
+                            }
+                        },
+                        {
+                            "videoSecondaryInfoRenderer": {
+                                "owner": {
+                                    "videoOwnerRenderer": {
+                                        "title": {
+                                            "runs": [
+                                                {
+                                                    "text": "Watch Channel",
+                                                    "navigationEndpoint": channel_command(
+                                                        CHANNEL_E, "/@watchhandle"
+                                                    ),
+                                                }
+                                            ]
+                                        },
+                                        "thumbnail": {
+                                            "thumbnails": [
+                                                {
+                                                    "url": "https://yt3.ggpht.com/watchowner=s48",
+                                                    "width": 48,
+                                                    "height": 48,
+                                                }
+                                            ]
+                                        },
+                                    }
+                                },
+                                "attributedDescription": {
+                                    "content": "Watch description from initial data"
+                                },
+                            }
+                        },
+                    ]
+                }
             }
-        ],
+        }
     }
 }
 
-_ERROR_QUOTA = {
-    "error": {
-        "code": 403,
-        "message": "The request cannot be completed because you have exceeded your quota.",
-        "errors": [{"message": "quota", "domain": "youtube.quota", "reason": "quotaExceeded"}],
+WATCH_INITIAL_DATA_ONLY = {
+    "contents": {
+        "twoColumnWatchNextResults": {
+            "results": {
+                "results": {
+                    "contents": [
+                        {
+                            "videoPrimaryInfoRenderer": {
+                                "title": runs_text("Initial Data Video"),
+                                "viewCount": {
+                                    "videoViewCountRenderer": {
+                                        "viewCount": runs_text("3.2K views"),
+                                    }
+                                },
+                                "dateText": text("Mar 3, 2023"),
+                                "relativeDateText": text("3 years ago"),
+                            }
+                        },
+                        {
+                            "videoSecondaryInfoRenderer": {
+                                "owner": {
+                                    "videoOwnerRenderer": {
+                                        "title": {
+                                            "runs": [
+                                                {
+                                                    "text": "Data Owner",
+                                                    "navigationEndpoint": channel_command(
+                                                        CHANNEL_D, "/@dataowner"
+                                                    ),
+                                                }
+                                            ]
+                                        }
+                                    }
+                                },
+                                "attributedDescription": {
+                                    "content": "Description from initial data only"
+                                },
+                            }
+                        },
+                    ]
+                }
+            }
+        }
     }
 }
 
-_ERROR_RATE = {
-    "error": {
-        "code": 403,
-        "message": "Rate limit exceeded",
-        "errors": [{"message": "rate", "domain": "youtube", "reason": "rateLimitExceeded"}],
-    }
-}
+WATCH_PAGE_HTML = make_watch_html(WATCH_PLAYER_RESPONSE, WATCH_INITIAL_DATA)
+WATCH_INITIAL_DATA_ONLY_HTML = make_watch_html(None, WATCH_INITIAL_DATA_ONLY)
 
 
 def json_response(payload: Any, status: int = 200) -> httpx.Response:
@@ -1110,6 +1107,7 @@ class FakeYouTube:
         self.player_ok = PLAYER_OK
         self.fail_next_with: List[Any] = []
         self.oembed_status = 200
+        self.watch_pages: Dict[str, str] = {}
         self.handle_ok = {"@LofiGirl"}  # GET /@handle pages that resolve to CHANNEL_D
 
         # Innertube continuation responses keyed by token.
@@ -1151,12 +1149,15 @@ class FakeYouTube:
         host = request.url.host
         path = request.url.path
 
-        if host == "www.googleapis.com":
-            return self._data_api(request)
         if host == "suggestqueries-clients6.youtube.com":
             return httpx.Response(200, text=SUGGEST_JSONP)
         if host == "www.youtube.com" and path.startswith("/youtubei/v1/"):
             return self._innertube(request, path.rsplit("/", 1)[-1])
+        if host == "www.youtube.com" and path == "/watch":
+            html = self.watch_pages.get(request.url.params.get("v", ""))
+            if html is not None:
+                return httpx.Response(200, text=html)
+            return httpx.Response(404, text="not found")
         if host == "www.youtube.com" and path == "/oembed":
             if self.oembed_status == 200:
                 return json_response(
@@ -1221,60 +1222,6 @@ class FakeYouTube:
                 return json_response({})
             return httpx.Response(404, text="unknown browseId")
         return httpx.Response(404, text=f"unknown endpoint {endpoint}")
-
-    # ------------------------------------------------------------------ Data API
-
-    def _data_api(self, request: httpx.Request) -> httpx.Response:
-        key = request.url.params.get("key")
-        if key == "BADKEY":
-            return json_response(_ERROR_API_KEY_DETAILS_ONLY, 400)
-        if key == "QUOTAKEY":
-            return json_response(_ERROR_QUOTA, 403)
-        if key == "RATEKEY":
-            return json_response(_ERROR_RATE, 403)
-        if key == "SERVERKEY":
-            return httpx.Response(500, text="server error")
-
-        endpoint = request.url.path.rsplit("/", 1)[-1]
-        params = request.url.params
-
-        if endpoint == "search":
-            if params.get("type") == "channel" and params.get("q") in (
-                "Lofi Girl",
-                "customname",
-                "OldUser",
-            ):
-                return json_response(DATA_CHANNEL_SEARCH)
-            if params.get("pageToken") == "DATA_PAGE_2":
-                return json_response(DATA_SEARCH_PAGE_2)
-            return json_response(DATA_SEARCH_PAGE_1)
-
-        if endpoint == "videos":
-            if params.get("chart") == "mostPopular":
-                if params.get("pageToken") == "TREND_PAGE_2":
-                    return json_response(DATA_TRENDING_PAGE_2)
-                return json_response(DATA_TRENDING_PAGE_1)
-            ids = (params.get("id") or "").split(",")
-            return json_response({"items": [DATA_VIDEOS[i] for i in ids if i in DATA_VIDEOS]})
-
-        if endpoint == "channels":
-            if params.get("id") == CHANNEL_K or params.get("forHandle") == "CustomHandle":
-                return json_response(DATA_CHANNEL_K)
-            if params.get("id") == CHANNEL_D or params.get("forHandle") == "LofiGirl":
-                return json_response(DATA_CHANNEL_D)
-            return json_response({"items": []})
-
-        if endpoint == "playlists":
-            if params.get("id") == "PLdataplaylist01":
-                return json_response(DATA_PLAYLIST)
-            return json_response({"items": []})
-
-        if endpoint == "playlistItems":
-            if params.get("pageToken") == "DATA_PL_PAGE_2":
-                return json_response(DATA_PLAYLIST_ITEMS_PAGE_2)
-            return json_response(DATA_PLAYLIST_ITEMS_PAGE_1)
-
-        return httpx.Response(404, text=f"unknown Data API endpoint {endpoint}")
 
 
 @pytest.fixture

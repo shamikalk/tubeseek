@@ -3,28 +3,25 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any, Iterable, List, Optional
 
 import httpx
 
-from ._dataapi import DataAPIBackend
 from .client import (
     CHANNEL_TAB_PARAMS,
     DEFAULT_USER_AGENT,
     INNERTUBE_BASE,
     OEMBED_URL,
     SUGGEST_URL,
+    WATCH_PAGE_USER_AGENT,
+    WATCH_URL,
     YOUTUBE_BASE,
     INNERTUBE_CLIENT_VERSION,
     _CANONICAL_CHANNEL_RE,
     _RETRY_STATUSES,
-    _VALID_BACKENDS,
     _filter_shorts,
 )
 from .errors import (
-    BackendNotSupportedError,
-    ConfigurationError,
     HTTPError,
     InvalidInputError,
     NetworkError,
@@ -52,6 +49,7 @@ from .parsing import (
     parse_related_response,
     parse_search_response,
     parse_suggestions,
+    parse_watch_page,
 )
 from .utils import extract_playlist_id, extract_video_id, parse_channel_ref
 
@@ -87,17 +85,11 @@ class AsyncTubeSeek:
         ...         results = await yt.search("lofi hip hop", limit=10)
         ...         print([v.title for v in results.videos])
         >>> asyncio.run(main())
-
-    The keyless (Innertube) backend uses ``httpx.AsyncClient`` natively. When an ``api_key`` is
-    supplied, Data API calls are executed in a worker thread (``asyncio.to_thread``) because they
-    reuse the synchronous :class:`~tubeseek._dataapi.DataAPIBackend`.
     """
 
     def __init__(
         self,
         *,
-        api_key: Optional[str] = None,
-        backend: str = "auto",
         language: str = "en",
         region: str = "US",
         timeout: float = 10.0,
@@ -106,23 +98,15 @@ class AsyncTubeSeek:
         user_agent: Optional[str] = None,
         http_client: Optional[httpx.AsyncClient] = None,
     ):
-        if backend not in _VALID_BACKENDS:
-            raise InvalidInputError(f"backend must be one of {_VALID_BACKENDS}, got {backend!r}")
-        if backend == "dataapi" and not api_key:
-            raise ConfigurationError(
-                "backend='dataapi' requires api_key=... (a YouTube Data API v3 key)."
-            )
         if max_retries < 0:
             raise InvalidInputError("max_retries must be >= 0")
 
-        self.api_key = api_key
         self.language = language
         self.region = region
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
         self.user_agent = user_agent or DEFAULT_USER_AGENT
-        self.backend = ("dataapi" if api_key else "innertube") if backend == "auto" else backend
 
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(
@@ -130,16 +114,6 @@ class AsyncTubeSeek:
             follow_redirects=True,
             headers=self._default_headers(),
         )
-        self._api: Optional[DataAPIBackend] = None
-        if self.backend == "dataapi" and api_key:
-            self._api = DataAPIBackend(
-                api_key,
-                language=language,
-                region=region,
-                timeout=timeout,
-                max_retries=max_retries,
-                retry_backoff=retry_backoff,
-            )
         self._channel_id_cache: dict = {}
 
     # ------------------------------------------------------------------ lifecycle / transport
@@ -158,8 +132,6 @@ class AsyncTubeSeek:
         """Release network resources (safe to call multiple times)."""
         if self._owns_http:
             await self._http.aclose()
-        if self._api is not None:
-            self._api.close()
 
     async def __aenter__(self) -> "AsyncTubeSeek":
         return self
@@ -262,7 +234,6 @@ class AsyncTubeSeek:
         features: Optional[Iterable[str]] = None,
         limit: Optional[int] = None,
         include_shorts: bool = True,
-        enrich: bool = True,
     ) -> SearchResults:
         """Async version of :meth:`TubeSeek.search`."""
         if not isinstance(query, str) or not query.strip():
@@ -277,45 +248,22 @@ class AsyncTubeSeek:
         else:
             feature_list = list(features)
 
-        if self.backend == "dataapi" and self._api is not None:
-            api = self._api
+        params = encode_search_params(
+            type=type, sort=sort, date=date, duration=duration, features=feature_list
+        )
 
-            async def fetch(token: Optional[str]) -> SearchResults:
-                items, next_token, estimated = await asyncio.to_thread(
-                    api.search_page,
-                    query,
-                    type=type,
-                    sort=sort,
-                    date=date,
-                    duration=duration,
-                    features=feature_list,
-                    enrich=enrich,
-                    page_token=token,
-                )
-                items = _filter_shorts(items, include_shorts)
-                return AsyncSearchResults(
-                    items, continuation=next_token, estimated=estimated, fetch_next=fetch
-                )
-
-            page = await fetch(None)
-        else:
-            params = encode_search_params(
-                type=type, sort=sort, date=date, duration=duration, features=feature_list
+        async def fetch(token: Optional[str]) -> AsyncSearchResults:
+            body: dict = {"continuation": token} if token else {"query": query}
+            if not token and params:
+                body["params"] = params
+            data = await self._post("search", body)
+            items, next_token, estimated = parse_search_response(data)
+            items = _filter_shorts(items, include_shorts)
+            return AsyncSearchResults(
+                items, continuation=next_token, estimated=estimated, fetch_next=fetch
             )
 
-            async def fetch(token: Optional[str]) -> AsyncSearchResults:
-                body: dict = {"continuation": token} if token else {"query": query}
-                if not token and params:
-                    body["params"] = params
-                data = await self._post("search", body)
-                items, next_token, estimated = parse_search_response(data)
-                items = _filter_shorts(items, include_shorts)
-                return AsyncSearchResults(
-                    items, continuation=next_token, estimated=estimated, fetch_next=fetch
-                )
-
-            page = await fetch(None)
-
+        page = await fetch(None)
         return await self._expand_async(page, limit)  # type: ignore[return-value]
 
     async def search_videos(
@@ -328,7 +276,6 @@ class AsyncTubeSeek:
         features: Optional[Iterable[str]] = None,
         limit: Optional[int] = None,
         include_shorts: bool = True,
-        enrich: bool = True,
     ) -> SearchResults:
         return await self.search(
             query,
@@ -339,18 +286,17 @@ class AsyncTubeSeek:
             features=features,
             limit=limit,
             include_shorts=include_shorts,
-            enrich=enrich,
         )
 
     async def search_channels(
-        self, query: str, *, limit: Optional[int] = None, enrich: bool = True
+        self, query: str, *, limit: Optional[int] = None
     ) -> SearchResults:
-        return await self.search(query, type="channel", limit=limit, enrich=enrich)
+        return await self.search(query, type="channel", limit=limit)
 
     async def search_playlists(
-        self, query: str, *, limit: Optional[int] = None, enrich: bool = True
+        self, query: str, *, limit: Optional[int] = None
     ) -> SearchResults:
-        return await self.search(query, type="playlist", limit=limit, enrich=enrich)
+        return await self.search(query, type="playlist", limit=limit)
 
     async def suggest(
         self, query: str, *, language: Optional[str] = None, region: Optional[str] = None
@@ -373,9 +319,6 @@ class AsyncTubeSeek:
 
     async def video(self, video: str) -> Video:
         video_id = extract_video_id(video)
-        if self.backend == "dataapi" and self._api is not None:
-            return await asyncio.to_thread(self._api.video, video_id)
-
         data = await self._post(
             "player", {"videoId": video_id, "contentCheckOk": True, "racyCheckOk": True}
         )
@@ -384,6 +327,23 @@ class AsyncTubeSeek:
             return parsed
 
         reason = ((data.get("playabilityStatus") or {}).get("reason")) or "Video unavailable"
+
+        try:
+            response = await self._request(
+                "GET",
+                WATCH_URL,
+                params={"v": video_id, "hl": self.language, "gl": self.region},
+                headers={
+                    "User-Agent": WATCH_PAGE_USER_AGENT,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                },
+            )
+            parsed = parse_watch_page(response.text, video_id)
+            if parsed is not None:
+                return parsed
+        except (HTTPError, NetworkError):
+            pass
+
         try:
             response = await self._get(
                 OEMBED_URL,
@@ -440,9 +400,6 @@ class AsyncTubeSeek:
 
     async def channel(self, channel: str) -> Channel:
         kind, value = parse_channel_ref(channel)
-        if self.backend == "dataapi" and self._api is not None:
-            return await asyncio.to_thread(self._api.channel, kind, value)
-
         channel_id = await self._resolve_channel_id(kind, value)
         data = await self._post("browse", {"browseId": channel_id})
         parsed = parse_channel_browse(data, channel_id)
@@ -477,62 +434,26 @@ class AsyncTubeSeek:
 
     # ------------------------------------------------------------------ playlists
 
-    async def playlist(
-        self, playlist: str, *, limit: Optional[int] = None, enrich: bool = True
-    ) -> Playlist:
+    async def playlist(self, playlist: str, *, limit: Optional[int] = None) -> Playlist:
         playlist_id = extract_playlist_id(playlist)
 
-        if self.backend == "dataapi" and self._api is not None:
-            api = self._api
-            parsed = await asyncio.to_thread(api.playlist, playlist_id, enrich=enrich)
+        async def fetch(
+            token: Optional[str], start_index: int, template: Optional[Playlist]
+        ) -> AsyncPlaylist:
+            if token:
+                data = await self._post("browse", {"continuation": token})
+            else:
+                data = await self._post("browse", {"browseId": f"VL{playlist_id}"})
+            parsed = parse_playlist_browse(
+                data, playlist_id, start_index=start_index, template=template
+            )
+            page = _to_async_playlist(parsed)
+            page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
+            return page
 
-            async def fetch(token: Optional[str], start_index: int, template: Playlist) -> AsyncPlaylist:
-                videos, next_token = await asyncio.to_thread(
-                    api.playlist_page, playlist_id, token, enrich=enrich
-                )
-                for offset, video in enumerate(videos):
-                    video.playlist_id = playlist_id
-                    video.index = start_index + offset
-                page = AsyncPlaylist(
-                    id=template.id,
-                    title=template.title,
-                    channel=template.channel,
-                    thumbnails=list(template.thumbnails),
-                    video_count=template.video_count,
-                    video_count_text=template.video_count_text,
-                    views=template.views,
-                    views_text=template.views_text,
-                    updated_text=template.updated_text,
-                    description=template.description,
-                    videos=videos,
-                    continuation=next_token,
-                    _next_index=start_index + len(videos),
-                    raw=template.raw,
-                )
-                page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
-                return page
-
-            result = _to_async_playlist(parsed)
-            result._fetch_next = lambda tok, start, _t=result: fetch(tok, start, _t)
-        else:
-
-            async def fetch(
-                token: Optional[str], start_index: int, template: Optional[Playlist]
-            ) -> AsyncPlaylist:
-                if token:
-                    data = await self._post("browse", {"continuation": token})
-                else:
-                    data = await self._post("browse", {"browseId": f"VL{playlist_id}"})
-                parsed = parse_playlist_browse(
-                    data, playlist_id, start_index=start_index, template=template
-                )
-                page = _to_async_playlist(parsed)
-                page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
-                return page
-
-            result = await fetch(None, 0, None)
-            if not result.title and not result.videos and not result.continuation:
-                raise NotFoundError(f"Playlist {playlist!r} was not found.")
+        result = await fetch(None, 0, None)
+        if not result.title and not result.videos and not result.continuation:
+            raise NotFoundError(f"Playlist {playlist!r} was not found.")
 
         if limit is not None:
             if limit < 0:
@@ -550,22 +471,3 @@ class AsyncTubeSeek:
             result._fetch_next = page._fetch_next
             result._next_index = page._next_index
         return result
-
-    # ------------------------------------------------------------------ trending
-
-    async def trending(self, region: Optional[str] = None, *, limit: Optional[int] = None) -> Page:
-        if self.backend != "dataapi" or self._api is None:
-            raise BackendNotSupportedError(
-                "trending() needs the official YouTube Data API backend. Create the client with "
-                "AsyncTubeSeek(api_key='YOUR_API_KEY') to use it."
-            )
-        api = self._api
-
-        async def fetch(token: Optional[str]) -> AsyncPage:
-            items, next_token = await asyncio.to_thread(
-                api.trending, region or self.region, token
-            )
-            return AsyncPage(items, continuation=next_token, fetch_next=fetch)
-
-        page = await fetch(None)
-        return await self._expand_async(page, limit)  # type: ignore[return-value]

@@ -10,28 +10,30 @@ from conftest import (
     CHANNEL_E,
     CHANNEL_K,
     SEARCH_CHANNELS,
+    WATCH_INITIAL_DATA_ONLY_HTML,
+    WATCH_PAGE_HTML,
 )
 
 from tubeseek import (
-    BackendNotSupportedError,
     Channel,
-    ConfigurationError,
     HTTPError,
-    InvalidAPIKeyError,
     InvalidInputError,
     NetworkError,
     NotFoundError,
     Page,
     Playlist,
-    QuotaExceededError,
     RateLimitError,
     SearchResults,
     TubeSeek,
     Video,
     VideoUnavailableError,
 )
-from tubeseek._dataapi import APIError
-from tubeseek.client import CHANNEL_TAB_PARAMS, INNERTUBE_BASE, SUGGEST_URL
+from tubeseek.client import (
+    CHANNEL_TAB_PARAMS,
+    INNERTUBE_BASE,
+    SUGGEST_URL,
+    WATCH_PAGE_USER_AGENT,
+)
 from tubeseek.filters import encode_search_params
 
 
@@ -64,36 +66,32 @@ def gets_to(fake, host: str):
 # --------------------------------------------------------------------------- construction / lifecycle
 
 
-def test_backend_selection_and_configuration(fake, make_client):
+def test_configuration_and_lifecycle(fake, make_client):
     with make_client() as yt:
-        assert yt.backend == "innertube"
-        assert yt._api is None
         assert yt.language == "en"
         assert yt.region == "US"
+        assert yt.timeout == 10.0
+        assert yt.max_retries == 3
+        assert not hasattr(yt, "api_key")
+        assert not hasattr(yt, "backend")
 
-    yt = make_client(api_key="KEY")
-    assert yt.backend == "dataapi"
-    assert yt._api is not None
+    yt = make_client(language="si", region="LK")
+    assert yt.language == "si"
+    assert yt.region == "LK"
     yt.close()
     yt.close()  # idempotent
 
-    yt = make_client(api_key="KEY", backend="innertube")
-    assert yt.backend == "innertube"
-    assert yt._api is None
-
-    yt = make_client(backend="innertube", language="si", region="LK")
-    assert yt.backend == "innertube"
-    assert yt.language == "si"
-    assert yt.region == "LK"
-
 
 def test_invalid_configuration():
-    with pytest.raises(ConfigurationError):
-        TubeSeek(backend="dataapi")
-    with pytest.raises(InvalidInputError):
-        TubeSeek(backend="bogus")
     with pytest.raises(InvalidInputError):
         TubeSeek(max_retries=-1)
+    # The Data API key/backend options are intentionally gone: everything is keyless.
+    with pytest.raises(TypeError):
+        TubeSeek(api_key="KEY")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        TubeSeek(backend="dataapi")  # type: ignore[call-arg]
+    with pytest.raises(AttributeError):
+        TubeSeek().trending  # type: ignore[attr-defined]
 
 
 def test_user_supplied_http_client_is_not_closed(fake, make_sync_client):
@@ -368,7 +366,7 @@ def test_video_unavailable_raises_video_unavailable_error(fake, make_client):
     assert "Video unavailable" in str(excinfo.value)
     assert "gone0000001" in str(excinfo.value)
     assert len(posts_to(fake, "player")) == 1
-    oembed = gets_to(fake, "www.youtube.com")
+    oembed = [r for r in gets_to(fake, "www.youtube.com") if r.url.path == "/oembed"]
     assert len(oembed) == 1
     assert oembed[0].url.path == "/oembed"
 
@@ -381,9 +379,64 @@ def test_video_falls_back_to_oembed(fake, make_client):
     assert video.channel == Channel(title="oEmbed Author")
     assert video.thumbnail_url == "https://i.ytimg.com/vi/oembed00001/hqdefault.jpg"
 
-    [oembed] = gets_to(fake, "www.youtube.com")
+    [oembed] = [r for r in gets_to(fake, "www.youtube.com") if r.url.path == "/oembed"]
     assert oembed.url.params["format"] == "json"
     assert oembed.url.params["url"] == "https://www.youtube.com/watch?v=oembed00001"
+
+
+def test_video_falls_back_to_watch_page(fake, make_client):
+    fake.watch_pages["oembed00001"] = WATCH_PAGE_HTML
+    yt = make_client()
+    video = yt.video("oembed00001")
+
+    assert video.id == "watch000001"
+    assert video.title == "Watch Video"
+    assert video.seconds == 872
+    assert video.timestamp == "14:32"
+    assert video.views == 85405
+    assert video.likes == 1496
+    assert video.genre == "music"
+    assert video.channel == Channel(id=CHANNEL_E, title="Watch Channel", handle="@watchhandle")
+    assert video.channel_id == CHANNEL_E
+    assert video.image == "https://i.ytimg.com/vi/watch000001/maxresdefault.jpg"
+    assert video.ago is not None and video.ago.endswith("ago")
+    assert video.published_at == datetime(2024, 1, 15, tzinfo=timezone.utc)
+    assert video.description == "Watch description"
+    assert video.keywords == ["lofi", "beats"]
+    assert video.category == "Music"
+    assert video.is_family_safe is True
+    assert video.is_unlisted is False
+    assert video.is_embeddable is True
+    assert video.available_countries == ["US", "LK"]
+    assert [c.language_code for c in video.captions] == ["en", "si"]
+    assert video.captions[0].name == "English"
+    assert video.captions[0].is_auto_generated is False
+    assert video.captions[1].is_auto_generated is True
+
+    watch = [r for r in gets_to(fake, "www.youtube.com") if r.url.path == "/watch"]
+    assert len(watch) == 1
+    assert watch[0].headers["user-agent"] == WATCH_PAGE_USER_AGENT
+    assert watch[0].url.params["v"] == "oembed00001"
+    assert watch[0].url.params["hl"] == "en"
+    assert watch[0].url.params["gl"] == "US"
+    assert [r for r in gets_to(fake, "www.youtube.com") if r.url.path == "/oembed"] == []
+
+
+def test_video_watch_page_merges_initial_data_without_player_blob(fake, make_client):
+    fake.watch_pages["oembed00001"] = WATCH_INITIAL_DATA_ONLY_HTML
+    yt = make_client()
+    video = yt.video("oembed00001")
+
+    assert video.id == "oembed00001"
+    assert video.title == "Initial Data Video"
+    assert video.views == 3200
+    assert video.views_text == "3.2K views"
+    assert video.channel == Channel(id=CHANNEL_D, title="Data Owner", handle="@dataowner")
+    assert video.description == "Description from initial data only"
+    assert video.published_at == datetime(2023, 3, 3, tzinfo=timezone.utc)
+    assert video.published_text == "3 years ago"
+    assert video.duration is None
+    assert video.thumbnails == []
 
 
 def test_video_live(fake, make_client):
@@ -695,17 +748,6 @@ def test_playlist_not_found_and_invalid_reference(fake, make_client):
     assert len(fake.requests) == before
 
 
-# --------------------------------------------------------------------------- trending / backends
-
-
-def test_trending_not_supported_on_innertube(fake, make_client):
-    yt = make_client()
-    with pytest.raises(BackendNotSupportedError) as excinfo:
-        yt.trending()
-    assert "api_key" in str(excinfo.value)
-    assert fake.requests == []
-
-
 # --------------------------------------------------------------------------- transport / errors
 
 
@@ -768,373 +810,3 @@ def test_non_json_response_raises_http_error(fake, make_client):
         yt.search("x")
     assert "non-JSON" in str(excinfo.value)
     assert excinfo.value.status_code == 200
-
-
-# --------------------------------------------------------------------------- Data API backend
-
-
-def test_dataapi_search_and_enrichment(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    assert yt.backend == "dataapi"
-
-    results = yt.search("test query")
-    assert [type(item).__name__ for item in results.items] == ["Video", "Channel", "Playlist"]
-    assert results.estimated == 100
-    assert results.continuation == "DATA_PAGE_2"
-    assert results.has_more is True
-
-    video = results.videos[0]
-    assert video.id == "dapivid0001"
-    assert video.title == "Data Video One"
-    assert video.duration == 3723
-    assert video.views == 12345
-    assert video.views_text == "12,345 views"
-    assert video.like_count == 678
-    assert video.keywords == ["alpha", "beta"]
-    assert video.description == "full desc"
-    assert video.published_at == datetime(2024, 1, 15, 12, 30, tzinfo=timezone.utc)
-    assert video.channel == Channel(id=CHANNEL_A, title="Channel A")
-
-    assert results.channels[0].id == CHANNEL_C
-    assert results.playlists[0].id == "PLdataplaylist01"
-    assert results.playlists[0].channel == Channel(id=CHANNEL_A, title="Channel A")
-
-    api_requests = gets_to(fake, "www.googleapis.com")
-    assert len(api_requests) == 2
-    search_req, videos_req = api_requests
-    assert search_req.url.path == "/youtube/v3/search"
-    assert dict(search_req.url.params) == {
-        "key": "GOODKEY",
-        "part": "snippet",
-        "maxResults": "50",
-        "q": "test query",
-        "regionCode": "US",
-        "relevanceLanguage": "en",
-    }
-    assert videos_req.url.path == "/youtube/v3/videos"
-    assert videos_req.url.params["id"] == "dapivid0001"
-    assert videos_req.url.params["part"] == "snippet,contentDetails,statistics"
-
-    page2 = results.next_page()
-    assert [v.id for v in page2.videos] == ["dapivid0002"]
-    assert page2.videos[0].duration == 240
-    assert page2.estimated == 100
-    assert page2.has_more is False
-    assert page2.next_page() is None
-    assert dict(gets_to(fake, "www.googleapis.com")[2].url.params)["pageToken"] == "DATA_PAGE_2"
-
-
-def test_dataapi_search_without_enrichment(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    results = yt.search("test", enrich=False)
-    video = results.videos[0]
-    assert video.duration is None
-    assert video.views is None
-    assert video.like_count is None
-    assert video.keywords == []
-    assert len(gets_to(fake, "www.googleapis.com")) == 1
-
-
-def test_dataapi_search_filters(fake, make_client):
-    yt = make_client(api_key="GOODKEY", region="LK", language="si")
-    before = datetime.now(timezone.utc)
-    yt.search(
-        "kottu",
-        type="video",
-        sort="views",
-        date="week",
-        duration="short",
-        features=["hd", "live", "4k"],
-        enrich=False,
-    )
-    params = dict(gets_to(fake, "www.googleapis.com")[-1].url.params)
-    assert params["type"] == "video"
-    assert params["order"] == "viewCount"
-    assert params["videoDuration"] == "short"
-    assert params["eventType"] == "live"
-    assert params["videoDefinition"] == "high"
-    assert params["regionCode"] == "LK"
-    assert params["relevanceLanguage"] == "si"
-    assert params["key"] == "GOODKEY"
-    published_after = datetime.strptime(params["publishedAfter"], "%Y-%m-%dT%H:%M:%SZ").replace(
-        tzinfo=timezone.utc
-    )
-    assert before - timedelta(days=7, seconds=10) <= published_after <= datetime.now(
-        timezone.utc
-    ) - timedelta(days=7) + timedelta(seconds=10)
-
-    # Relevance sort is the API default and must not be sent.
-    fake.requests.clear()
-    yt.search("kottu", enrich=False)
-    params = dict(gets_to(fake, "www.googleapis.com")[-1].url.params)
-    assert "order" not in params
-    assert "type" not in params
-    assert "videoDuration" not in params
-    assert "eventType" not in params
-    assert "publishedAfter" not in params
-
-    # Features without an API equivalent are validated but not forwarded.
-    fake.requests.clear()
-    yt.search("kottu", features=["subtitles", "cc"], enrich=False)
-    params = dict(gets_to(fake, "www.googleapis.com")[-1].url.params)
-    assert "videoDefinition" not in params
-
-    # Shorts and movies map to video searches.
-    fake.requests.clear()
-    yt.search("kottu", type="shorts", enrich=False)
-    assert dict(gets_to(fake, "www.googleapis.com")[-1].url.params)["videoDuration"] == "short"
-    yt.search("kottu", type="movie", date="today", enrich=False)
-    params = dict(gets_to(fake, "www.googleapis.com")[-1].url.params)
-    assert params["type"] == "video"
-    assert "videoDuration" not in params
-    assert "publishedAfter" in params
-
-
-def test_dataapi_search_invalid_filters_raise_before_request(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    with pytest.raises(InvalidInputError):
-        yt.search("x", sort="upload_date")
-    with pytest.raises(InvalidInputError):
-        yt.search("x", features=["8k"])
-    assert fake.requests == []
-
-
-def test_dataapi_search_limit(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    results = yt.search("x", limit=4)
-    assert len(results) == 4
-    assert [type(item).__name__ for item in results.items] == [
-        "Video",
-        "Channel",
-        "Playlist",
-        "Video",
-    ]
-    assert results.has_more is False
-    search_calls = [r for r in gets_to(fake, "www.googleapis.com") if r.url.path.endswith("/search")]
-    assert len(search_calls) == 2
-
-    fake.requests.clear()
-    results = yt.search("x", limit=2)
-    assert len(results) == 2
-    assert results.has_more is True
-    assert results.continuation == "DATA_PAGE_2"
-    search_calls = [r for r in gets_to(fake, "www.googleapis.com") if r.url.path.endswith("/search")]
-    assert len(search_calls) == 1
-
-
-def test_dataapi_video(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    video = yt.video("dapivid0001")
-    assert video.id == "dapivid0001"
-    assert video.title == "Data Video One"
-    assert video.duration == 3723
-    assert video.views == 12345
-    assert video.like_count == 678
-    assert video.keywords == ["alpha", "beta"]
-    assert video.channel == Channel(id=CHANNEL_A, title="Channel A")
-
-    params = dict(gets_to(fake, "www.googleapis.com")[-1].url.params)
-    assert params["id"] == "dapivid0001"
-    assert params["part"] == "snippet,contentDetails,statistics"
-
-    with pytest.raises(NotFoundError):
-        yt.video("missingvid1")
-    with pytest.raises(InvalidInputError):
-        yt.video("bad id")
-
-
-def test_dataapi_channel_lookups(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-
-    by_handle = yt.channel("@LofiGirl")
-    assert by_handle.id == CHANNEL_D
-    assert by_handle.title == "Lofi Girl"
-    assert by_handle.handle == "@LofiGirl"
-    assert by_handle.subscribers == 15_800_000
-    assert by_handle.subscribers_text == "15,800,000 subscribers"
-    assert by_handle.video_count == 1234
-    assert by_handle.video_count_text == "1,234 videos"
-    assert by_handle.verified is False
-    assert by_handle.thumbnail_url == "https://yt3.ggpht.com/d=s800"
-    assert by_handle.description == "Calming beats"
-    params = dict(gets_to(fake, "www.googleapis.com")[-1].url.params)
-    assert params["forHandle"] == "LofiGirl"
-    assert params["part"] == "snippet,statistics,contentDetails,brandingSettings"
-
-    fake.requests.clear()
-    by_id = yt.channel(CHANNEL_D)
-    assert by_id.id == CHANNEL_D
-    assert dict(gets_to(fake, "www.googleapis.com")[-1].url.params)["id"] == CHANNEL_D
-
-    # Plain name -> search(type=channel) -> fetch that channel id.
-    fake.requests.clear()
-    by_name = yt.channel("Lofi Girl")
-    assert by_name.id == CHANNEL_K
-    assert by_name.title == "Custom Channel"
-    paths = [r.url.path.rsplit("/", 1)[-1] for r in gets_to(fake, "www.googleapis.com")]
-    assert paths == ["search", "channels"]
-
-    # /c/names are tried as handles first, then resolved via channel search.
-    fake.requests.clear()
-    by_custom = yt.channel("/c/customname")
-    assert by_custom.id == CHANNEL_K
-    paths = [r.url.path.rsplit("/", 1)[-1] for r in gets_to(fake, "www.googleapis.com")]
-    assert paths == ["channels", "search", "channels"]
-
-    # /user/names are looked up with forUsername.
-    fake.requests.clear()
-    by_user = yt.channel("/user/OldUser")
-    assert by_user.id == CHANNEL_K
-    first = gets_to(fake, "www.googleapis.com")[0]
-    assert first.url.params["forUsername"] == "OldUser"
-
-    with pytest.raises(NotFoundError):
-        yt.channel("@UnknownHandle")
-
-
-def test_dataapi_playlist(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    playlist = yt.playlist("PLdataplaylist01")
-
-    assert playlist.id == "PLdataplaylist01"
-    assert playlist.title == "Data Playlist"
-    assert playlist.channel == Channel(id=CHANNEL_A, title="Channel A")
-    assert playlist.video_count == 3
-    assert playlist.video_count_text == "3 videos"
-    assert playlist.description == "pl desc"
-    assert playlist.updated_text is not None and playlist.updated_text.endswith("ago")
-    assert [v.id for v in playlist.videos] == ["dapivid0001", "dapivid0002"]
-    assert [v.index for v in playlist.videos] == [0, 1]
-    assert all(v.playlist_id == "PLdataplaylist01" for v in playlist.videos)
-    assert playlist.videos[0].duration == 3723
-    assert playlist.videos[0].views == 12345
-    assert playlist.videos[0].channel == Channel(id=CHANNEL_A, title="Channel A")
-    assert playlist.videos[1].duration == 240
-    assert playlist.videos[1].views == 999
-    assert playlist.has_more is True
-    assert playlist.continuation == "DATA_PL_PAGE_2"
-
-    paths = [r.url.path.rsplit("/", 1)[-1] for r in gets_to(fake, "www.googleapis.com")]
-    assert paths == ["playlists", "playlistItems", "videos"]
-    items_params = dict(gets_to(fake, "www.googleapis.com")[1].url.params)
-    assert items_params["playlistId"] == "PLdataplaylist01"
-    assert items_params["part"] == "snippet,contentDetails"
-    assert items_params["maxResults"] == "50"
-
-    page2 = playlist.next_page()
-    assert [v.id for v in page2.videos] == ["dapivid0003"]
-    assert [v.index for v in page2.videos] == [2]
-    assert page2.videos[0].duration == 60
-    assert page2.videos[0].views == 1
-    assert page2.title == "Data Playlist"
-    assert page2.channel == playlist.channel
-    assert page2.has_more is False
-    assert page2.next_page() is None
-
-    fake.requests.clear()
-    limited = yt.playlist("PLdataplaylist01", limit=3)
-    assert [v.id for v in limited.videos] == ["dapivid0001", "dapivid0002", "dapivid0003"]
-    assert [v.index for v in limited.videos] == [0, 1, 2]
-    assert limited.has_more is False
-
-    fake.requests.clear()
-    limited = yt.playlist("PLdataplaylist01", limit=1)
-    assert [v.id for v in limited.videos] == ["dapivid0001"]
-    assert limited.has_more is True
-    following = limited.next_page()
-    assert [v.id for v in following.videos] == ["dapivid0003"]
-    assert [v.index for v in following.videos] == [2]
-
-
-def test_dataapi_playlist_without_enrichment(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    playlist = yt.playlist("PLdataplaylist01", enrich=False)
-    assert playlist.videos[0].duration is None
-    assert playlist.videos[0].views is None
-    paths = [r.url.path.rsplit("/", 1)[-1] for r in gets_to(fake, "www.googleapis.com")]
-    assert paths == ["playlists", "playlistItems"]
-    assert yt.playlist("PLdataplaylist01", enrich=False).next_page() is not None
-
-
-def test_dataapi_playlist_not_found(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    with pytest.raises(NotFoundError):
-        yt.playlist("PLmissing000000001")
-
-
-def test_dataapi_trending(fake, make_client):
-    yt = make_client(api_key="GOODKEY")
-    page = yt.trending()
-    assert [v.id for v in page] == ["trendvid001", "trendvid002"]
-    assert page[0].duration == 180
-    assert page[0].views == 1000
-    assert page.has_more is True
-
-    params = dict(gets_to(fake, "www.googleapis.com")[0].url.params)
-    assert params["chart"] == "mostPopular"
-    assert params["regionCode"] == "US"
-    assert params["part"] == "snippet,contentDetails,statistics"
-    assert params["maxResults"] == "50"
-
-    page2 = page.next_page()
-    assert [v.id for v in page2] == ["trendvid003"]
-    assert page2.has_more is False
-    assert dict(gets_to(fake, "www.googleapis.com")[1].url.params)["pageToken"] == "TREND_PAGE_2"
-
-    fake.requests.clear()
-    limited = yt.trending(region="LK", limit=3)
-    assert [v.id for v in limited] == ["trendvid001", "trendvid002", "trendvid003"]
-    assert limited.has_more is False
-    assert dict(gets_to(fake, "www.googleapis.com")[0].url.params)["regionCode"] == "LK"
-
-
-def test_api_key_is_ignored_when_innertube_backend_is_forced(fake, make_client):
-    yt = make_client(api_key="BADKEY", backend="innertube")
-    yt.search("x")
-    assert gets_to(fake, "www.googleapis.com") == []
-    assert posts_to(fake, "search")
-
-
-def test_dataapi_error_mapping(fake, make_client):
-    yt = make_client(api_key="BADKEY")
-    with pytest.raises(InvalidAPIKeyError) as excinfo:
-        yt.search("x")
-    err = excinfo.value
-    assert isinstance(err, APIError)
-    assert err.reason == "API_KEY_INVALID"
-    assert err.status_code == 400
-    assert "API key not valid" in str(err)
-
-    yt = make_client(api_key="QUOTAKEY")
-    with pytest.raises(QuotaExceededError) as excinfo:
-        yt.video("dapivid0001")
-    assert excinfo.value.reason == "quotaExceeded"
-    assert excinfo.value.status_code == 403
-
-    yt = make_client(api_key="RATEKEY")
-    with pytest.raises(RateLimitError) as excinfo:
-        yt.video("dapivid0001")
-    assert excinfo.value.status_code == 403
-    assert "googleapis.com" in excinfo.value.url
-
-    yt = make_client(api_key="SERVERKEY", max_retries=0)
-    with pytest.raises(APIError) as excinfo:
-        yt.video("dapivid0001")
-    assert type(excinfo.value) is APIError
-    assert excinfo.value.status_code == 500
-    assert excinfo.value.reason is None
-
-    yt = make_client(api_key="SERVERKEY", max_retries=2)
-    with pytest.raises(APIError):
-        yt.video("dapivid0001")
-    server_calls = [r for r in gets_to(fake, "www.googleapis.com") if r.url.params.get("key") == "SERVERKEY"]
-    assert len(server_calls) == 4  # 1 attempt (max_retries=0) + 3 attempts (max_retries=2)
-
-
-def test_dataapi_network_error(fake, make_client):
-    yt = make_client(api_key="GOODKEY", max_retries=1)
-    fake.fail_next_with.extend([httpx.ConnectError("down"), httpx.ConnectError("down")])
-    with pytest.raises(APIError) as excinfo:
-        yt.video("dapivid0001")
-    assert "Could not reach the YouTube Data API" in str(excinfo.value)
-    assert len(fake.requests) == 2
