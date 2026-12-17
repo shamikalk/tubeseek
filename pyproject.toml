@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tubeseek"
 version = "0.2.0"
-description = "Search YouTube without an API key — yt-search style result groups, complete video metadata, channels, playlists, shorts, suggestions and related videos."
+description = "Search YouTube without an API key — grouped search results, complete video metadata, channels, playlists, shorts, suggestions and related videos."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
@@ -15,7 +15,6 @@ keywords = [
     "youtube",
     "youtube-search",
     "youtube-scraper",
-    "yt-search",
     "search",
     "metadata",
     "videos",
