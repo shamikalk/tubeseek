@@ -444,7 +444,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The test suite is fully offline (337 tests) and uses mocked YouTube responses, so no network access is needed. To check every feature against the real YouTube, run `python scripts/live_check.py` from the repository root (no API key needed; exits non-zero if any check fails). See [CONTRIBUTING.md](https://github.com/shamikalk/tubeseek/blob/main/CONTRIBUTING.md) for the project layout and guidelines.
+The test suite is fully offline and uses mocked YouTube responses, so no network access is needed. To check every feature against the real YouTube, run `python scripts/live_check.py` from the repository root (no API key needed; exits non-zero if any check fails). See [CONTRIBUTING.md](https://github.com/shamikalk/tubeseek/blob/main/CONTRIBUTING.md) for the project layout and guidelines.
 
 ## 🤝 Contributing
 
