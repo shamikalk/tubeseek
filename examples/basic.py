@@ -1,4 +1,4 @@
-"""Basic synchronous usage of tubeseek — no API key required (yt-search style).
+"""Basic synchronous usage of tubeseek — no API key required.
 
 Run with:  python examples/basic.py
 """
@@ -21,7 +21,7 @@ def main() -> None:
         for video in results.videos:
             print(f"  - {video.title} | {video.channel_title} | {video.duration_text} | {video.url}")
 
-        # yt-search style groups on any search
+        # Grouped results on any search
         grouped = yt.search("lofi hip hop")
         print(
             f"\nGrouped results: {len(grouped.videos)} videos, {len(grouped.live)} live, "
@@ -48,7 +48,7 @@ def main() -> None:
         print(f"  Keywords: {video.keywords[:5]}")
         print(f"  Category: {video.category} | Captions: {len(video.captions)} | Countries: {len(video.available_countries)}")
         print(
-            f"  yt-search aliases: video_id={video.video_id}, seconds={video.seconds}, "
+            f"  aliases: video_id={video.video_id}, seconds={video.seconds}, "
             f"timestamp={video.timestamp}, ago={video.ago!r}, genre={video.genre!r}, "
             f"author={video.author.title if video.author else None!r}, image={video.image}"
         )
