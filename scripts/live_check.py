@@ -133,7 +133,7 @@ class LiveChecks:
         return [
             ("helpers: id / playlist / channel / counts / duration", self.check_helpers),
             ("suggestions", self.check_suggest),
-            ("search: basic + yt-search style groups", self.check_search_groups),
+            ("search: basic + grouped results", self.check_search_groups),
             ("search: next_page() pagination", self.check_search_next_page),
             ("search: filters, limit and include_shorts", self.check_search_filters),
             ("search: variants (videos / channels / playlists)", self.check_search_variants),
