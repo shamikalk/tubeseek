@@ -554,6 +554,21 @@ def test_async_playlist_limit_and_errors(fake, make_async):
     run(main())
 
 
+@pytest.mark.parametrize("status", [400, 404])
+def test_async_playlist_http_400_or_404_becomes_not_found(fake, make_async, status):
+    async def main():
+        yt = make_async()
+        fake.fail_next_with.append(httpx.Response(status, text="invalid playlist"))
+        with pytest.raises(NotFoundError) as excinfo:
+            await yt.playlist("PL-tOJVPJtQepKeT9W0fdomqiyqc4NGze")
+        message = str(excinfo.value).lower()
+        assert "not found" in message
+        assert "complete" in message
+        assert len(fake.requests) == 1
+
+    run(main())
+
+
 # --------------------------------------------------------------------------- transport errors
 
 

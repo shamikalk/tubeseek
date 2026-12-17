@@ -49,6 +49,12 @@ groups and complete single-video metadata.
   disclaimer and contact), Ubuntu 24.04 test pin for Python 3.9, macOS CI jobs removed and
   updated GitHub Actions (`checkout@v5`, `setup-python@v6`).
 
+### Fixed
+
+- `playlist()` now raises `NotFoundError` with a clear message when YouTube rejects the
+  playlist id with HTTP 400/404 (for example a truncated or invalid id) instead of a raw
+  `HTTPError`.
+
 ## [0.1.0] - 2026-12-16
 
 Initial release.

@@ -477,7 +477,16 @@ class TubeSeek:
             page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
             return page
 
-        result = fetch(None, 0, None)
+        try:
+            result = fetch(None, 0, None)
+        except HTTPError as exc:
+            if exc.status_code in (400, 404):
+                raise NotFoundError(
+                    f"Playlist {playlist!r} was not found — check that the id or URL is "
+                    "complete and the playlist is public."
+                ) from exc
+            raise
+
         if not result.title and not result.videos and not result.continuation:
             raise NotFoundError(f"Playlist {playlist!r} was not found.")
 

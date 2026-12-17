@@ -748,6 +748,18 @@ def test_playlist_not_found_and_invalid_reference(fake, make_client):
     assert len(fake.requests) == before
 
 
+@pytest.mark.parametrize("status", [400, 404])
+def test_playlist_http_400_or_404_becomes_not_found(fake, make_client, status):
+    yt = make_client(max_retries=3)
+    fake.fail_next_with.append(httpx.Response(status, text="invalid playlist"))
+    with pytest.raises(NotFoundError) as excinfo:
+        yt.playlist("PL-tOJVPJtQepKeT9W0fdomqiyqc4NGze")
+    message = str(excinfo.value).lower()
+    assert "not found" in message
+    assert "complete" in message
+    assert len(fake.requests) == 1  # 400/404 is not retried
+
+
 # --------------------------------------------------------------------------- transport / errors
 
 
