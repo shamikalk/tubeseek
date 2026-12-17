@@ -362,8 +362,11 @@ def test_video_yt_search_style_aliases_and_urls():
         published_at=datetime(2023, 1, 1, tzinfo=timezone.utc),
         category="Music",
         like_count=42,
+        comment_count=7,
     )
     assert video.video_id == "abc12345678"
+    assert video.comment_count == 7
+    assert video.to_dict()["comment_count"] == 7
     assert video.seconds == 3725
     assert video.timestamp == "1:02:05"
     assert video.ago == "3 years ago"

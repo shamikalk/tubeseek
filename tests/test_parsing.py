@@ -49,6 +49,7 @@ from tubeseek.parsing import (
     parse_channel_about_token,
     parse_channel_browse,
     parse_channel_items,
+    parse_comment_count,
     parse_channel_links,
     parse_channel_renderer,
     parse_lockup,
@@ -1132,6 +1133,83 @@ def test_parse_watch_page_player_fills_missing_fields_from_initial_data():
     assert video.published_at == datetime(2024, 1, 15, tzinfo=timezone.utc)
     assert video.published_text == "2 years ago"
     assert video.thumbnail_url == "https://yt3.ggpht.com/watchowner=s48"
+
+
+def test_parse_comment_count_forms():
+    # TV/embedded clients: commentsEntryPointRenderer
+    assert (
+        parse_comment_count(
+            {"commentsEntryPointRenderer": {"commentCount": {"simpleText": "2.4M"}}}
+        )
+        == 2_400_000
+    )
+    # WEB/MWEB watch-next: comments engagement panel header contextualInfo
+    panel = {
+        "engagementPanels": [
+            {
+                "engagementPanelSectionListRenderer": {
+                    "panelIdentifier": "engagement-panel-comments-section",
+                    "header": {
+                        "engagementPanelTitleHeaderRenderer": {
+                            "title": {"runs": [{"text": "Comments"}]},
+                            "contextualInfo": {"runs": [{"text": "1.2K"}]},
+                        }
+                    },
+                }
+            }
+        ]
+    }
+    assert parse_comment_count(panel) == 1200
+    # Other entry-point shapes
+    assert (
+        parse_comment_count({"commentsEntryPointHeaderRenderer": {"commentCount": runs_text("37")}})
+        == 37
+    )
+    assert (
+        parse_comment_count({"commentsHeaderRenderer": {"countText": runs_text("850 Comments")}})
+        == 850
+    )
+    # "Comments" (no number) is not a count; "No comments" means zero.
+    assert parse_comment_count({"commentsHeaderRenderer": {"countText": runs_text("Comments")}}) is None
+    no_comments = {
+        "engagementPanelSectionListRenderer": {
+            "panelIdentifier": "engagement-panel-comments-section",
+            "header": {
+                "engagementPanelTitleHeaderRenderer": {
+                    "title": runs_text("Comments"),
+                    "contextualInfo": runs_text("No comments"),
+                }
+            },
+        }
+    }
+    assert parse_comment_count(no_comments) == 0
+    assert parse_comment_count({}) is None
+
+
+def test_parse_watch_initial_data_comment_count():
+    data = json.loads(json.dumps(WATCH_INITIAL_DATA))
+    panel = {
+        "engagementPanelSectionListRenderer": {
+            "panelIdentifier": "engagement-panel-comments-section",
+            "header": {
+                "engagementPanelTitleHeaderRenderer": {
+                    "title": runs_text("Comments"),
+                    "contextualInfo": runs_text("2.4M"),
+                }
+            },
+        }
+    }
+    data["engagementPanels"] = [panel]
+    video = parse_watch_initial_data(data, "watch000001")
+    assert video.comment_count == 2_400_000
+
+    # Merged watch page: the player response has no count, initial data supplies it.
+    player = {"videoDetails": {"videoId": "watch000001", "title": "Watch Video"}}
+    html = (
+        f"<script>var ytInitialPlayerResponse = {json.dumps(player)}; "
+        f"var ytInitialData = {json.dumps(data)};</script>"
+    )
+    assert parse_watch_page(html, "watch000001").comment_count == 2_400_000
 
 
 def test_parse_watch_page_fallbacks():

@@ -45,6 +45,7 @@ from .parsing import (
     parse_channel_browse,
     parse_channel_items,
     parse_channel_links,
+    parse_comment_count,
     parse_oembed,
     parse_playlist_browse,
     parse_player,
@@ -99,6 +100,7 @@ class AsyncTubeSeek:
         retry_backoff: float = 0.5,
         user_agent: Optional[str] = None,
         http_client: Optional[httpx.AsyncClient] = None,
+        comment_counts: bool = True,
     ):
         if max_retries < 0:
             raise InvalidInputError("max_retries must be >= 0")
@@ -109,6 +111,7 @@ class AsyncTubeSeek:
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
         self.user_agent = user_agent or DEFAULT_USER_AGENT
+        self.comment_counts = comment_counts
 
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(
@@ -223,6 +226,36 @@ class AsyncTubeSeek:
         page._fetch_next = current._fetch_next
         return page
 
+    # ------------------------------------------------------------------ comment counts
+
+    async def _comment_count_for(self, video_id: str) -> Optional[int]:
+        """Fetch a single video's comment count from its ``/next`` (watch-next) response."""
+        try:
+            data = await self._post("next", {"videoId": video_id})
+        except (HTTPError, NetworkError):
+            return None
+        return parse_comment_count(data)
+
+    async def _enrich_comment_counts(self, videos: Iterable[Video]) -> None:
+        """Fill in ``Video.comment_count`` for the given videos (best-effort, concurrently)."""
+        if not self.comment_counts:
+            return
+        items = [video for video in videos if isinstance(video, Video)]
+        ids = list(dict.fromkeys(video.id for video in items if video.comment_count is None))
+        if not ids:
+            return
+        semaphore = asyncio.Semaphore(8)
+
+        async def fetch(video_id: str) -> Optional[int]:
+            async with semaphore:
+                return await self._comment_count_for(video_id)
+
+        results = await asyncio.gather(*(fetch(video_id) for video_id in ids))
+        counts = dict(zip(ids, results))
+        for video in items:
+            if video.comment_count is None and counts.get(video.id) is not None:
+                video.comment_count = counts[video.id]
+
     # ------------------------------------------------------------------ search
 
     async def search(
@@ -254,19 +287,27 @@ class AsyncTubeSeek:
             type=type, sort=sort, date=date, duration=duration, features=feature_list
         )
 
-        async def fetch(token: Optional[str]) -> AsyncSearchResults:
+        async def fetch(token: Optional[str], enrich: bool = True) -> AsyncSearchResults:
             body: dict = {"continuation": token} if token else {"query": query}
             if not token and params:
                 body["params"] = params
             data = await self._post("search", body)
             items, next_token, estimated = parse_search_response(data)
             items = _filter_shorts(items, include_shorts)
-            return AsyncSearchResults(
-                items, continuation=next_token, estimated=estimated, fetch_next=fetch
+            page = AsyncSearchResults(
+                items,
+                continuation=next_token,
+                estimated=estimated,
+                fetch_next=lambda tok: fetch(tok, True),
             )
+            if enrich:
+                await self._enrich_comment_counts(items)
+            return page
 
-        page = await fetch(None)
-        return await self._expand_async(page, limit)  # type: ignore[return-value]
+        page = await fetch(None, enrich=False)
+        await self._expand_async(page, limit)
+        await self._enrich_comment_counts(page.items)
+        return page  # type: ignore[return-value]
 
     async def search_videos(
         self,
@@ -326,6 +367,7 @@ class AsyncTubeSeek:
         )
         parsed = parse_player(data, video_id)
         if parsed is not None:
+            await self._enrich_comment_counts([parsed])
             return parsed
 
         reason = ((data.get("playabilityStatus") or {}).get("reason")) or "Video unavailable"
@@ -342,6 +384,7 @@ class AsyncTubeSeek:
             )
             parsed = parse_watch_page(response.text, video_id)
             if parsed is not None:
+                await self._enrich_comment_counts([parsed])
                 return parsed
         except (HTTPError, NetworkError):
             pass
@@ -351,7 +394,9 @@ class AsyncTubeSeek:
                 OEMBED_URL,
                 params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
             )
-            return parse_oembed(response.json(), video_id)
+            parsed = parse_oembed(response.json(), video_id)
+            await self._enrich_comment_counts([parsed])
+            return parsed
         except (HTTPError, ValueError) as exc:
             raise VideoUnavailableError(f"{reason} (video id: {video_id})") from exc
 
@@ -360,16 +405,23 @@ class AsyncTubeSeek:
     ) -> Page:
         video_id = extract_video_id(video)
 
-        async def fetch(token: Optional[str]) -> AsyncPage:
+        async def fetch(token: Optional[str], enrich: bool = True) -> AsyncPage:
             body = {"continuation": token} if token else {"videoId": video_id}
             data = await self._post("next", body)
             videos, next_token = parse_related_response(data)
             if not include_shorts:
                 videos = [item for item in videos if not item.is_short]
-            return AsyncPage(videos, continuation=next_token, fetch_next=fetch)
+            page = AsyncPage(
+                videos, continuation=next_token, fetch_next=lambda tok: fetch(tok, True)
+            )
+            if enrich:
+                await self._enrich_comment_counts(videos)
+            return page
 
-        page = await fetch(None)
-        return await self._expand_async(page, limit)  # type: ignore[return-value]
+        page = await fetch(None, enrich=False)
+        await self._expand_async(page, limit)
+        await self._enrich_comment_counts(page.items)
+        return page  # type: ignore[return-value]
 
     # ------------------------------------------------------------------ channels
 
@@ -424,7 +476,7 @@ class AsyncTubeSeek:
     async def _channel_tab(self, channel: str, kind: str, limit: Optional[int]) -> Page:
         channel_id = await self._resolve_channel_id(*parse_channel_ref(channel))
 
-        async def fetch(token: Optional[str]) -> AsyncPage:
+        async def fetch(token: Optional[str], enrich: bool = True) -> AsyncPage:
             if token:
                 data = await self._post("browse", {"continuation": token})
             else:
@@ -432,10 +484,17 @@ class AsyncTubeSeek:
                     "browse", {"browseId": channel_id, "params": CHANNEL_TAB_PARAMS[kind]}
                 )
             items, next_token = parse_channel_items(data, kind)
-            return AsyncPage(items, continuation=next_token, fetch_next=fetch)
+            page = AsyncPage(
+                items, continuation=next_token, fetch_next=lambda tok: fetch(tok, True)
+            )
+            if enrich:
+                await self._enrich_comment_counts(items)
+            return page
 
-        page = await fetch(None)
-        return await self._expand_async(page, limit)  # type: ignore[return-value]
+        page = await fetch(None, enrich=False)
+        await self._expand_async(page, limit)
+        await self._enrich_comment_counts(page.items)
+        return page  # type: ignore[return-value]
 
     async def channel_videos(self, channel: str, *, limit: Optional[int] = None) -> Page:
         return await self._channel_tab(channel, "videos", limit)
@@ -452,7 +511,10 @@ class AsyncTubeSeek:
         playlist_id = extract_playlist_id(playlist)
 
         async def fetch(
-            token: Optional[str], start_index: int, template: Optional[Playlist]
+            token: Optional[str],
+            start_index: int,
+            template: Optional[Playlist],
+            enrich: bool = True,
         ) -> AsyncPlaylist:
             if token:
                 data = await self._post("browse", {"continuation": token})
@@ -462,11 +524,13 @@ class AsyncTubeSeek:
                 data, playlist_id, start_index=start_index, template=template
             )
             page = _to_async_playlist(parsed)
-            page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
+            page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t, True)
+            if enrich:
+                await self._enrich_comment_counts(page.videos)
             return page
 
         try:
-            result = await fetch(None, 0, None)
+            result = await fetch(None, 0, None, False)
         except HTTPError as exc:
             if exc.status_code in (400, 404):
                 raise NotFoundError(
@@ -493,4 +557,5 @@ class AsyncTubeSeek:
             result.continuation = page.continuation
             result._fetch_next = page._fetch_next
             result._next_index = page._next_index
+        await self._enrich_comment_counts(result.videos)
         return result

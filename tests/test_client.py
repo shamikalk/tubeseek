@@ -41,6 +41,8 @@ from tubeseek.filters import encode_search_params
 def make_client(fake, make_sync_client):
     def factory(*, http_client=None, **kwargs):
         kwargs.setdefault("retry_backoff", 0)
+        # Keep legacy request-count tests focused on their own calls; comment-count tests opt in.
+        kwargs.setdefault("comment_counts", False)
         http = http_client or make_sync_client()
         return TubeSeek(http_client=http, **kwargs)
 
@@ -785,6 +787,96 @@ def test_playlist_http_400_or_404_becomes_not_found(fake, make_client, status):
 
 
 # --------------------------------------------------------------------------- transport / errors
+
+
+# --------------------------------------------------------------------------- comment counts
+
+
+def test_comment_counts_enabled_by_default(fake, make_sync_client):
+    yt = TubeSeek(http_client=make_sync_client())
+    assert yt.comment_counts is True
+
+
+def test_search_fetches_comment_counts_for_videos(fake, make_client):
+    fake.comment_counts = {"vid00000001": "1.2K", "live0000001": "37", "short000001": "5"}
+    yt = make_client(comment_counts=True)
+    results = yt.search("x")
+
+    assert results.videos[0].comment_count == 1200
+    assert results.videos[1].comment_count == 37
+    assert results.videos[2].comment_count is None
+    assert results.shorts[0].comment_count == 5
+    assert results.shorts[1].comment_count is None
+    next_posts = posts_to(fake, "next")
+    assert {body_of(r)["videoId"] for r in next_posts} == {
+        "vid00000001",
+        "live0000001",
+        "upcom000001",
+        "lockvid0001",
+        "short000001",
+        "reel0000001",
+    }
+    assert len(next_posts) == 6
+    assert results.videos[0].to_dict()["comment_count"] == 1200
+
+    # Disabled -> no extra /next requests at all.
+    fake.requests.clear()
+    plain = make_client()
+    plain_results = plain.search("x")
+    assert plain_results.videos[0].comment_count is None
+    assert posts_to(fake, "next") == []
+
+
+def test_search_limit_only_fetches_comment_counts_for_returned_videos(fake, make_client):
+    fake.comment_counts = {"vid00000001": "6", "lockvid0001": "3"}
+    yt = make_client(comment_counts=True)
+    results = yt.search("x", limit=1)
+
+    assert [v.id for v in results.videos] == ["vid00000001"]
+    assert results.videos[0].comment_count == 6
+    assert [body_of(r)["videoId"] for r in posts_to(fake, "next")] == ["vid00000001"]
+
+
+def test_channel_videos_and_playlist_comment_counts(fake, make_client):
+    fake.comment_counts = {
+        "cvid0000001": "6",
+        "cvid0000002": "3",
+        "plvideo0001": "11",
+        "plvideo0002": "22",
+    }
+    yt = make_client(comment_counts=True)
+
+    page = yt.channel_videos(CHANNEL_D)
+    assert [v.comment_count for v in page] == [6, 3]
+
+    fake.requests.clear()
+    playlist = yt.playlist("PLtestplaylist001", limit=1)
+    assert [v.id for v in playlist.videos] == ["plvideo0001"]
+    assert [v.comment_count for v in playlist.videos] == [11]
+    # Only the returned video is enriched, even though the playlist page has more videos.
+    assert [body_of(r)["videoId"] for r in posts_to(fake, "next")] == ["plvideo0001"]
+
+    fake.requests.clear()
+    full = yt.playlist("PLtestplaylist001")
+    assert [v.comment_count for v in full.videos] == [11, 22]
+    assert {body_of(r)["videoId"] for r in posts_to(fake, "next")} == {
+        "plvideo0001",
+        "plvideo0002",
+    }
+
+
+def test_video_fetches_comment_count(fake, make_client):
+    fake.comment_counts = {"dQw4w9WgXcQ": "2.4M"}
+    yt = make_client(comment_counts=True)
+    video = yt.video("dQw4w9WgXcQ")
+    assert video.comment_count == 2_400_000
+    assert video.to_dict()["comment_count"] == 2_400_000
+    assert [body_of(r)["videoId"] for r in posts_to(fake, "next")] == ["dQw4w9WgXcQ"]
+
+    fake.requests.clear()
+    plain = make_client()
+    assert plain.video("dQw4w9WgXcQ").comment_count is None
+    assert posts_to(fake, "next") == []
 
 
 def test_retries_transient_http_errors(fake, make_client):

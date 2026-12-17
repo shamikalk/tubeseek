@@ -727,6 +727,56 @@ def parse_channel_about_token(data: Any) -> Optional[str]:
     return None
 
 
+def _comment_text_to_count(value: Any) -> Optional[int]:
+    text = value if isinstance(value, str) else text_of(value)
+    if not text or not isinstance(text, str):
+        return None
+    stripped = text.strip()
+    if not stripped:
+        return None
+    lowered = stripped.lower().replace("_", " ")
+    if lowered in ("no comments", "0 comments", "comments disabled"):
+        return 0
+    if "comment" in lowered and not any(ch.isdigit() for ch in stripped):
+        return None
+    return parse_count(stripped)
+
+
+def parse_comment_count(data: Any) -> Optional[int]:
+    """Extract the comment count from a ``/next`` (watch-next) or watch-page response.
+
+    Different YouTube clients expose the count in different places: the comments panel header
+    (``engagementPanelTitleHeaderRenderer.contextualInfo``), the comments entry-point renderer
+    (``commentsEntryPointRenderer.commentCount`` / ``commentsEntryPointHeaderRenderer.commentCount``)
+    or the legacy ``commentsHeaderRenderer.countText``.
+    """
+    for node in walk(data):
+        for key in ("commentsEntryPointRenderer", "commentsEntryPointHeaderRenderer"):
+            renderer = node.get(key)
+            if isinstance(renderer, dict):
+                count = _comment_text_to_count(renderer.get("commentCount"))
+                if count is not None:
+                    return count
+
+        panel = node.get("engagementPanelSectionListRenderer")
+        if isinstance(panel, dict):
+            identifier = f"{panel.get('panelIdentifier') or ''} {panel.get('targetId') or ''}".lower()
+            if "comment" in identifier:
+                header = ((panel.get("header") or {}).get("engagementPanelTitleHeaderRenderer") or {})
+                count = _comment_text_to_count(header.get("contextualInfo"))
+                if count is None:
+                    count = _comment_text_to_count(header.get("title"))
+                if count is not None:
+                    return count
+
+        header = node.get("commentsHeaderRenderer")
+        if isinstance(header, dict):
+            count = _comment_text_to_count(header.get("countText"))
+            if count is not None:
+                return count
+    return None
+
+
 def parse_channel_browse(data: Any, channel_id: Optional[str] = None) -> Channel:
     """Parse the channel home page (``/browse`` with ``browseId=UC...``)."""
     meta = ((data.get("metadata") or {}).get("channelMetadataRenderer")) or {}
@@ -991,6 +1041,7 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
     views = _parse_int(views_raw)
 
     like_count = _parse_int(micro.get("likeCount"))
+    comment_count = _parse_int(micro.get("commentCount"))
 
     published_at = parse_iso_datetime(micro.get("publishDate") or micro.get("uploadDate"))
 
@@ -1046,6 +1097,7 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
         keywords=keywords,
         category=micro.get("category"),
         like_count=like_count,
+        comment_count=comment_count,
         is_live_content=is_live_content,
         is_family_safe=_parse_bool(micro.get("isFamilySafe")),
         is_unlisted=_parse_bool(micro.get("isUnlisted")),
@@ -1172,6 +1224,7 @@ def parse_watch_initial_data(data: Any, video_id: str) -> Optional[Video]:
         published_at=published_at,
         published_text=published_text,
         description=description,
+        comment_count=parse_comment_count(data),
         raw=data,
     )
 
@@ -1192,6 +1245,8 @@ def _merge_video(primary: Video, extra: Optional[Video]) -> Video:
         primary.published_text = primary.published_text or extra.published_text
     if not primary.published_text and extra.published_text:
         primary.published_text = extra.published_text
+    if primary.comment_count is None and extra.comment_count is not None:
+        primary.comment_count = extra.comment_count
     if not primary.thumbnails and extra.thumbnails:
         primary.thumbnails = extra.thumbnails
     if primary.channel is None and extra.channel is not None:

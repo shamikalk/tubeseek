@@ -87,6 +87,8 @@ def describe_video(video: Video) -> str:
     ]
     if video.like_count is not None:
         parts.append(f"likes={video.like_count}")
+    if video.comment_count is not None:
+        parts.append(f"comments={video.comment_count}")
     if video.category:
         parts.append(f"category={video.category!r}")
     if video.captions:
@@ -358,6 +360,10 @@ class LiveChecks:
         require(
             video.like_count is None or isinstance(video.like_count, int),
             "like_count must be int or None",
+        )
+        require(
+            video.comment_count is None or isinstance(video.comment_count, int),
+            "comment_count must be int or None",
         )
         if video.category:
             require(video.genre == video.category.lower(), "genre alias mismatch")

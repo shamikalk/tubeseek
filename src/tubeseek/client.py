@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable, List, Optional, Tuple
 
 import httpx
@@ -23,6 +24,7 @@ from .parsing import (
     parse_channel_browse,
     parse_channel_items,
     parse_channel_links,
+    parse_comment_count,
     parse_oembed,
     parse_playlist_browse,
     parse_player,
@@ -82,6 +84,9 @@ class TubeSeek:
         retry_backoff: Base delay in seconds for exponential backoff.
         user_agent: Override the ``User-Agent`` header.
         http_client: Optional custom :class:`httpx.Client` (useful for proxies or tests).
+        comment_counts: Fetch ``Video.comment_count`` for videos (default ``True``). YouTube's
+            listing responses do not include comment counts, so this makes one extra ``/next``
+            request per video (in parallel). Set to ``False`` to skip those requests.
 
     Example:
         >>> from tubeseek import TubeSeek
@@ -102,6 +107,7 @@ class TubeSeek:
         retry_backoff: float = 0.5,
         user_agent: Optional[str] = None,
         http_client: Optional[httpx.Client] = None,
+        comment_counts: bool = True,
     ):
         if max_retries < 0:
             raise InvalidInputError("max_retries must be >= 0")
@@ -112,6 +118,7 @@ class TubeSeek:
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
         self.user_agent = user_agent or DEFAULT_USER_AGENT
+        self.comment_counts = comment_counts
 
         self._owns_http = http_client is None
         self._http = http_client or httpx.Client(
@@ -214,6 +221,33 @@ class TubeSeek:
         page._expand(limit)
         return page
 
+    # ------------------------------------------------------------------ comment counts
+
+    def _comment_count_for(self, video_id: str) -> Optional[int]:
+        """Fetch a single video's comment count from its ``/next`` (watch-next) response."""
+        try:
+            data = self._post("next", {"videoId": video_id})
+        except (HTTPError, NetworkError):
+            return None
+        return parse_comment_count(data)
+
+    def _enrich_comment_counts(self, videos: Iterable[Video]) -> None:
+        """Fill in ``Video.comment_count`` for the given videos (best-effort, in parallel)."""
+        if not self.comment_counts:
+            return
+        items = [video for video in videos if isinstance(video, Video)]
+        ids = list(dict.fromkeys(video.id for video in items if video.comment_count is None))
+        if not ids:
+            return
+        if len(ids) == 1:
+            counts = {ids[0]: self._comment_count_for(ids[0])}
+        else:
+            with ThreadPoolExecutor(max_workers=min(8, len(ids))) as pool:
+                counts = dict(zip(ids, pool.map(self._comment_count_for, ids)))
+        for video in items:
+            if video.comment_count is None and counts.get(video.id) is not None:
+                video.comment_count = counts[video.id]
+
     # ------------------------------------------------------------------ search
 
     def search(
@@ -266,18 +300,27 @@ class TubeSeek:
             type=type, sort=sort, date=date, duration=duration, features=feature_list
         )
 
-        def fetch(token: Optional[str]) -> SearchResults:
+        def fetch(token: Optional[str], enrich: bool = True) -> SearchResults:
             body: dict = {"continuation": token} if token else {"query": query}
             if not token and params:
                 body["params"] = params
             data = self._post("search", body)
             items, next_token, estimated = parse_search_response(data)
             items = _filter_shorts(items, include_shorts)
-            return SearchResults(
-                items, continuation=next_token, estimated=estimated, fetch_next=fetch
+            page = SearchResults(
+                items,
+                continuation=next_token,
+                estimated=estimated,
+                fetch_next=lambda tok: fetch(tok, True),
             )
+            if enrich:
+                self._enrich_comment_counts(items)
+            return page
 
-        return self._expand(fetch(None), limit)  # type: ignore[return-value]
+        page = fetch(None, enrich=False)
+        self._expand(page, limit)
+        self._enrich_comment_counts(page.items)
+        return page
 
     def search_videos(
         self,
@@ -343,6 +386,7 @@ class TubeSeek:
         )
         parsed = parse_player(data, video_id)
         if parsed is not None:
+            self._enrich_comment_counts([parsed])
             return parsed
 
         reason = ((data.get("playabilityStatus") or {}).get("reason")) or "Video unavailable"
@@ -360,6 +404,7 @@ class TubeSeek:
             )
             parsed = parse_watch_page(response.text, video_id)
             if parsed is not None:
+                self._enrich_comment_counts([parsed])
                 return parsed
         except (HTTPError, NetworkError):
             pass
@@ -370,7 +415,9 @@ class TubeSeek:
                 OEMBED_URL,
                 params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
             )
-            return parse_oembed(response.json(), video_id)
+            parsed = parse_oembed(response.json(), video_id)
+            self._enrich_comment_counts([parsed])
+            return parsed
         except (HTTPError, ValueError) as exc:
             raise VideoUnavailableError(f"{reason} (video id: {video_id})") from exc
 
@@ -380,15 +427,21 @@ class TubeSeek:
         """Fetch the related videos shown next to ``video`` (id or URL)."""
         video_id = extract_video_id(video)
 
-        def fetch(token: Optional[str]) -> Page:
+        def fetch(token: Optional[str], enrich: bool = True) -> Page:
             body = {"continuation": token} if token else {"videoId": video_id}
             data = self._post("next", body)
             videos, next_token = parse_related_response(data)
             if not include_shorts:
                 videos = [item for item in videos if not item.is_short]
-            return Page(videos, continuation=next_token, fetch_next=fetch)
+            page = Page(videos, continuation=next_token, fetch_next=lambda tok: fetch(tok, True))
+            if enrich:
+                self._enrich_comment_counts(videos)
+            return page
 
-        return self._expand(fetch(None), limit)  # type: ignore[return-value]
+        page = fetch(None, enrich=False)
+        self._expand(page, limit)
+        self._enrich_comment_counts(page.items)
+        return page
 
     # ------------------------------------------------------------------ channels
 
@@ -446,7 +499,7 @@ class TubeSeek:
     ) -> Page:
         channel_id = self._resolve_channel_id(*parse_channel_ref(channel))
 
-        def fetch(token: Optional[str]) -> Page:
+        def fetch(token: Optional[str], enrich: bool = True) -> Page:
             if token:
                 data = self._post("browse", {"continuation": token})
             else:
@@ -454,9 +507,15 @@ class TubeSeek:
                     "browse", {"browseId": channel_id, "params": CHANNEL_TAB_PARAMS[kind]}
                 )
             items, next_token = parse_channel_items(data, kind)
-            return Page(items, continuation=next_token, fetch_next=fetch)
+            page = Page(items, continuation=next_token, fetch_next=lambda tok: fetch(tok, True))
+            if enrich:
+                self._enrich_comment_counts(items)
+            return page
 
-        return self._expand(fetch(None), limit)  # type: ignore[return-value]
+        page = fetch(None, enrich=False)
+        self._expand(page, limit)
+        self._enrich_comment_counts(page.items)
+        return page
 
     def channel_videos(self, channel: str, *, limit: Optional[int] = None) -> Page:
         """Videos uploaded by a channel (paginated :class:`Page` of :class:`Video`)."""
@@ -480,7 +539,12 @@ class TubeSeek:
         """
         playlist_id = extract_playlist_id(playlist)
 
-        def fetch(token: Optional[str], start_index: int, template: Optional[Playlist]) -> Playlist:
+        def fetch(
+            token: Optional[str],
+            start_index: int,
+            template: Optional[Playlist],
+            enrich: bool = True,
+        ) -> Playlist:
             if token:
                 data = self._post("browse", {"continuation": token})
             else:
@@ -488,11 +552,13 @@ class TubeSeek:
             page = parse_playlist_browse(
                 data, playlist_id, start_index=start_index, template=template
             )
-            page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t)
+            page._fetch_next = lambda tok, start, _t=page: fetch(tok, start, _t, True)
+            if enrich:
+                self._enrich_comment_counts(page.videos)
             return page
 
         try:
-            result = fetch(None, 0, None)
+            result = fetch(None, 0, None, False)
         except HTTPError as exc:
             if exc.status_code in (400, 404):
                 raise NotFoundError(
@@ -519,4 +585,5 @@ class TubeSeek:
             result.continuation = page.continuation
             result._fetch_next = page._fetch_next
             result._next_index = page._next_index
+        self._enrich_comment_counts(result.videos)
         return result

@@ -28,6 +28,11 @@ groups and complete single-video metadata.
 - Channel external links: `Channel.links` (list of `ChannelLink(title, url, display_url, favicon_url)`)
   parsed from the channel's About/Info panel ("Links" section — Facebook, Instagram, TikTok, ...),
   with a fallback to the home response's `microformat` `sameAs` URLs when the About panel is unavailable.
+- Video comment counts: `Video.comment_count` (number of comments, parsed from YouTube's
+  watch-next `/next` comments entry point / panel; `"2.4M"` style text becomes `2400000`).
+  Filled for `video()` and, via one extra `/next` request per video (in parallel), for videos
+  from `search()`, `channel_videos()`, `channel_shorts()`, `playlist()` and `related()`;
+  pass `comment_counts=False` to `TubeSeek` / `AsyncTubeSeek` to skip the extra requests.
 - `scripts/live_check.py` — an end-to-end self-check against real YouTube covering search,
   filters, pagination, videos, related, channels, playlists, suggestions, errors and both
   sync and async clients.

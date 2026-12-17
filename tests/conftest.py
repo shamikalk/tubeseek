@@ -1215,6 +1215,26 @@ def json_response(payload: Any, status: int = 200) -> httpx.Response:
     return httpx.Response(status, json=payload)
 
 
+def make_comment_next_payload(count_text: str) -> dict:
+    """Minimal ``/next`` response with a comments panel header showing ``count_text``."""
+    return {
+        "engagementPanels": [
+            {
+                "engagementPanelSectionListRenderer": {
+                    "panelIdentifier": "engagement-panel-comments-section",
+                    "targetId": "engagement-panel-comments-section",
+                    "header": {
+                        "engagementPanelTitleHeaderRenderer": {
+                            "title": {"runs": [{"text": "Comments"}]},
+                            "contextualInfo": {"runs": [{"text": count_text}]},
+                        }
+                    },
+                }
+            }
+        ]
+    }
+
+
 class FakeYouTube:
     """Routes fake HTTP requests to the fixtures above and records every request."""
 
@@ -1239,6 +1259,7 @@ class FakeYouTube:
             "CHANNEL_ABOUT_D": CHANNEL_ABOUT_D,
         }
         self.next_continuations = {"RELATED_PAGE_2": RELATED_PAGE_2}
+        self.comment_counts: Dict[str, str] = {}
         self.channel_browses: Dict[str, dict] = {
             CHANNEL_D: CHANNEL_BROWSE_D,
             CHANNEL_C: CHANNEL_BROWSE_C,
@@ -1320,6 +1341,9 @@ class FakeYouTube:
         if endpoint == "next":
             if "continuation" in body:
                 return json_response(self.next_continuations[body["continuation"]])
+            video_id = body.get("videoId")
+            if video_id in self.comment_counts:
+                return json_response(make_comment_next_payload(self.comment_counts[video_id]))
             return json_response(RELATED_PAGE_1)
         if endpoint == "browse":
             if "continuation" in body:

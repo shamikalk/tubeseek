@@ -162,6 +162,7 @@ class Video:
     keywords: List[str] = field(default_factory=list)
     category: Optional[str] = None
     like_count: Optional[int] = None
+    comment_count: Optional[int] = None
     playlist_id: Optional[str] = None
     index: Optional[int] = None
     is_live_content: bool = False

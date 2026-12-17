@@ -37,7 +37,7 @@
 - **No API key — ever** — talks to YouTube's public web (Innertube) endpoints; there is no key, account, quota or backend switch to configure.
 - **Familiar `yt-search` shape** — search results expose `.videos`, `.live`, `.shorts`, `.playlists`/`.lists`, `.channels`/`.accounts` and `.all`; video and playlist objects carry `video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`, `likes`, `genre`, `list_id`, `size` and more.
 - **Full search** — filter by type, sort order, upload date, duration and features (HD, 4K, subtitles, live, HDR and more).
-- **Complete video metadata** — `video(id)` returns everything obtainable for a video: description, keywords, category, exact dates, views, likes, channel (with handle), thumbnails, captions, available countries and safety/unlisted/embeddable flags. When YouTube blocks the player endpoint, the public watch page is parsed instead, with oEmbed as a last resort.
+- **Complete video metadata** — `video(id)` returns everything obtainable for a video: description, keywords, category, exact dates, views, likes, comment count, channel (with handle), thumbnails, captions, available countries and safety/unlisted/embeddable flags. When YouTube blocks the player endpoint, the public watch page is parsed instead, with oEmbed as a last resort. `comment_count` is also filled in for videos returned by search, channel tabs, playlists and related videos.
 - **Shorts, suggestions and related videos** — everything the YouTube UI offers, available as Python objects.
 - **Sync and async** — `TubeSeek` and `AsyncTubeSeek` share the same methods, arguments and models.
 - **Pagination built in** — `next_page()`, `has_more`, `collect(limit=...)` or an automatic `limit=`.
@@ -84,6 +84,7 @@ The client accepts the following arguments:
 | `retry_backoff` | `0.5` | Base delay in seconds for exponential backoff. |
 | `user_agent` | Chrome UA | Override the `User-Agent` header. |
 | `http_client` | `None` | Custom `httpx.Client` (or `httpx.AsyncClient`) — useful for proxies and tests. |
+| `comment_counts` | `True` | Fetch `Video.comment_count` for videos. YouTube's listing responses omit comment counts, so this makes one extra `/next` request per video (in parallel). Set `False` to skip those requests. |
 
 ### Async
 
@@ -181,7 +182,7 @@ print(video.duration, video.duration_text)      # e.g. 872, "14:32"
 print(video.views, video.views_text)            # e.g. 85405, "85,405 views"
 print(video.published_at)                       # exact datetime when available
 print(video.published_text)                     # e.g. "2 years ago"
-print(video.like_count, video.keywords, video.category)
+print(video.like_count, video.comment_count, video.keywords, video.category)
 print(video.description)
 print(video.thumbnail_url)
 print(video.is_live, video.is_short, video.is_upcoming)
@@ -205,6 +206,8 @@ A `Video` exposes `url`, `short_url`, `embed_url`, `shorts_url`, `duration_text`
 **Getting the data:** `video()` first asks YouTube's player endpoint. YouTube frequently answers that endpoint with a sign-in/bot check for regular browsers, so if no metadata comes back the public watch page is fetched and its `ytInitialPlayerResponse` / `ytInitialData` blobs are parsed instead. If even the watch page is unavailable, oEmbed metadata (title, author, thumbnail) is returned as a last resort; if everything fails, `VideoUnavailableError` is raised.
 
 Each entry in `video.captions` is a `Caption` with `language_code`, `name`, `kind`, `is_auto_generated` and `url`.
+
+`video.comment_count` is the number of comments shown by YouTube (large counts are rounded by YouTube, e.g. `"2.4M"` becomes `2400000`). YouTube's search, channel-tab and playlist listings do not include comment counts, so with the default `comment_counts=True` the library fetches each video's watch-next (`/next`) response — one extra request per video, run in parallel — and fills `comment_count` for `video()`, `search()`, `channel_videos()`, `channel_shorts()`, `playlist()` and `related()` results too. Create the client with `TubeSeek(comment_counts=False)` to skip those extra requests (`comment_count` stays `None`). Live/upcoming streams and videos with comments turned off may have no count (`None`).
 
 ### Related videos
 
@@ -370,7 +373,7 @@ Transient failures (HTTP 429/5xx and network errors) are retried with exponentia
 
 | Model | Key fields |
 | --- | --- |
-| `Video` | `id` (`video_id`), `title`, `channel` (`author`), `thumbnails`, `duration` (`seconds`), `duration_text` (`timestamp`), `views`, `views_text`, `published_text` (`ago`), `published_at` (`upload_date`), `description`, `is_live`, `is_live_content`, `is_upcoming`, `is_short`, `is_family_safe`, `is_unlisted`, `is_embeddable`, `available_countries`, `captions`, `badges`, `keywords`, `category` (`genre`), `like_count` (`likes`), `playlist_id`, `index`, `url`, `short_url`, `embed_url`, `shorts_url`, `thumbnail`, `thumbnail_url` (`image`), `channel_id`, `channel_title`, `channel_url` |
+| `Video` | `id` (`video_id`), `title`, `channel` (`author`), `thumbnails`, `duration` (`seconds`), `duration_text` (`timestamp`), `views`, `views_text`, `published_text` (`ago`), `published_at` (`upload_date`), `description`, `is_live`, `is_live_content`, `is_upcoming`, `is_short`, `is_family_safe`, `is_unlisted`, `is_embeddable`, `available_countries`, `captions`, `badges`, `keywords`, `category` (`genre`), `like_count` (`likes`), `comment_count`, `playlist_id`, `index`, `url`, `short_url`, `embed_url`, `shorts_url`, `thumbnail`, `thumbnail_url` (`image`), `channel_id`, `channel_title`, `channel_url` |
 | `Channel` | `id`, `title` (`name`), `handle`, `thumbnails`, `description`, `subscribers`, `subscribers_text`, `video_count`, `video_count_text`, `verified`, `links`, `url`, `handle_url`, `thumbnail`, `thumbnail_url` |
 | `ChannelLink` | `title` (e.g. `"Facebook"`), `url` (resolved external URL), `display_url` (text shown on YouTube), `favicon_url` |
 | `Playlist` | `id` (`list_id`), `title`, `channel` (`author`), `thumbnails`, `video_count` (`size`), `video_count_text`, `views`, `views_text`, `updated_text`, `description`, `videos`, `has_more`, `next_page()`, `url`, `channel_id`, `channel_title`, `thumbnail_url` (`image`) |

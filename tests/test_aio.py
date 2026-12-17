@@ -61,6 +61,8 @@ def make_async(fake):
 
     def factory(*, http_client=None, **kwargs):
         kwargs.setdefault("retry_backoff", 0)
+        # Keep legacy request-count tests focused on their own calls; comment-count tests opt in.
+        kwargs.setdefault("comment_counts", False)
         http = http_client or httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
         yt = AsyncTubeSeek(http_client=http, **kwargs)
         clients.append(yt)
@@ -574,6 +576,42 @@ def test_async_playlist_http_400_or_404_becomes_not_found(fake, make_async, stat
 
 
 # --------------------------------------------------------------------------- transport errors
+
+
+def test_async_comment_counts(fake, make_async):
+    async def main():
+        fake.comment_counts = {
+            "vid00000001": "1.2K",
+            "cvid0000001": "6",
+            "cvid0000002": "3",
+            "plvideo0001": "11",
+            "plvideo0002": "22",
+            "dQw4w9WgXcQ": "2.4M",
+        }
+        yt = make_async(comment_counts=True)
+        assert yt.comment_counts is True
+        results = await yt.search("x")
+        assert results.videos[0].comment_count == 1200
+        assert results.videos[1].comment_count is None
+
+        page = await yt.channel_videos(CHANNEL_D)
+        assert [v.comment_count for v in page] == [6, 3]
+
+        playlist = await yt.playlist("PLtestplaylist001", limit=1)
+        assert [v.id for v in playlist.videos] == ["plvideo0001"]
+        assert [v.comment_count for v in playlist.videos] == [11]
+
+        video = await yt.video("dQw4w9WgXcQ")
+        assert video.comment_count == 2_400_000
+
+        # Disabled -> no extra /next requests.
+        fake.requests.clear()
+        plain = make_async()
+        assert plain.comment_counts is False
+        assert (await plain.search("x")).videos[0].comment_count is None
+        assert posts_to(fake, "next") == []
+
+    run(main())
 
 
 def test_async_retries_and_errors(fake, make_async):
