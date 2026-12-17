@@ -232,6 +232,14 @@ print(channel.subscribers, channel.subscribers_text)   # 15800000, "15.8M subscr
 print(channel.video_count, channel.verified)
 print(channel.description, channel.thumbnail_url)
 
+# External links from the channel's About/Info panel ("Links" section)
+for link in channel.links:
+    print(link.title, link.url, link.display_url)
+# ChannelLink(title='Facebook', url='https://www.facebook.com/SGMTunesFB',
+#             display_url='facebook.com/SGMTunesFB', favicon_url='https://...')
+
+print(channel.to_dict()["links"])  # JSON-friendly list of link dicts
+
 videos = yt.channel_videos("@LofiGirl", limit=10)      # Page[Video]
 shorts = yt.channel_shorts("@LofiGirl", limit=10)      # Page[Video]
 playlists = yt.channel_playlists("@LofiGirl", limit=5) # Page[Playlist]
@@ -363,7 +371,8 @@ Transient failures (HTTP 429/5xx and network errors) are retried with exponentia
 | Model | Key fields |
 | --- | --- |
 | `Video` | `id` (`video_id`), `title`, `channel` (`author`), `thumbnails`, `duration` (`seconds`), `duration_text` (`timestamp`), `views`, `views_text`, `published_text` (`ago`), `published_at` (`upload_date`), `description`, `is_live`, `is_live_content`, `is_upcoming`, `is_short`, `is_family_safe`, `is_unlisted`, `is_embeddable`, `available_countries`, `captions`, `badges`, `keywords`, `category` (`genre`), `like_count` (`likes`), `playlist_id`, `index`, `url`, `short_url`, `embed_url`, `shorts_url`, `thumbnail`, `thumbnail_url` (`image`), `channel_id`, `channel_title`, `channel_url` |
-| `Channel` | `id`, `title` (`name`), `handle`, `thumbnails`, `description`, `subscribers`, `subscribers_text`, `video_count`, `video_count_text`, `verified`, `url`, `handle_url`, `thumbnail`, `thumbnail_url` |
+| `Channel` | `id`, `title` (`name`), `handle`, `thumbnails`, `description`, `subscribers`, `subscribers_text`, `video_count`, `video_count_text`, `verified`, `links`, `url`, `handle_url`, `thumbnail`, `thumbnail_url` |
+| `ChannelLink` | `title` (e.g. `"Facebook"`), `url` (resolved external URL), `display_url` (text shown on YouTube), `favicon_url` |
 | `Playlist` | `id` (`list_id`), `title`, `channel` (`author`), `thumbnails`, `video_count` (`size`), `video_count_text`, `views`, `views_text`, `updated_text`, `description`, `videos`, `has_more`, `next_page()`, `url`, `channel_id`, `channel_title`, `thumbnail_url` (`image`) |
 | `Thumbnail` | `url`, `width`, `height` |
 | `Caption` | `language_code`, `name`, `kind`, `is_auto_generated`, `url` |

@@ -19,8 +19,10 @@ from .errors import (
 from .filters import encode_search_params
 from .models import Channel, Page, Playlist, SearchResults, Video
 from .parsing import (
+    parse_channel_about_token,
     parse_channel_browse,
     parse_channel_items,
+    parse_channel_links,
     parse_oembed,
     parse_playlist_browse,
     parse_player,
@@ -425,6 +427,18 @@ class TubeSeek:
         parsed = parse_channel_browse(data, channel_id)
         if not parsed.title:
             raise NotFoundError(f"Channel {channel!r} was not found.")
+
+        # Extra request: the About/Info panel holds the external links ("Links" section).
+        about_token = parse_channel_about_token(data)
+        if about_token:
+            try:
+                about = self._post("browse", {"continuation": about_token})
+            except (HTTPError, NetworkError):
+                about = None
+            if isinstance(about, dict):
+                links = parse_channel_links(about)
+                if links:
+                    parsed.links = links
         return parsed
 
     def _channel_tab(

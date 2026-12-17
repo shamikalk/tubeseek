@@ -403,12 +403,16 @@ def test_async_channel(fake, make_async):
         assert channel.title == "Lofi Girl"
         assert channel.verified is True
         assert channel.subscribers == 15_800_000
+        assert [link.title for link in channel.links] == ["Facebook", "Instagram", "TikTok"]
+        assert channel.links[0].url == "https://www.facebook.com/LofiGirl"
         assert len(gets_to(fake, "www.youtube.com")) == 1
 
-        # Cached handle resolution: only the browse request is repeated.
+        # Cached handle resolution: only the channel brows (home + About) are repeated.
         fake.requests.clear()
-        assert (await yt.channel("@LofiGirl")).id == CHANNEL_D
-        assert [endpoint_of(r) for r in fake.requests] == ["browse"]
+        again = await yt.channel("@LofiGirl")
+        assert again.id == CHANNEL_D
+        assert [endpoint_of(r) for r in fake.requests] == ["browse", "browse"]
+        assert [link.title for link in again.links] == ["Facebook", "Instagram", "TikTok"]
 
         # Handle page 404 -> channel search fallback.
         fake.requests.clear()

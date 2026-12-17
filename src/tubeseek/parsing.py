@@ -14,8 +14,9 @@ import json
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
 
-from .models import Caption, Channel, Playlist, Thumbnail, Video
+from .models import Caption, Channel, ChannelLink, Playlist, Thumbnail, Video
 from .utils import (
     humanize_time_ago,
     parse_count,
@@ -579,6 +580,153 @@ def parse_related_response(data: Any) -> Tuple[List[Video], Optional[str]]:
     return videos, find_continuation(data, scope=scope)
 
 
+_LINK_TITLES = {
+    "facebook.com": "Facebook",
+    "instagram.com": "Instagram",
+    "tiktok.com": "TikTok",
+    "twitter.com": "X (Twitter)",
+    "x.com": "X (Twitter)",
+    "youtube.com": "YouTube",
+    "linkedin.com": "LinkedIn",
+    "twitch.tv": "Twitch",
+    "discord.com": "Discord",
+    "discord.gg": "Discord",
+    "t.me": "Telegram",
+    "telegram.me": "Telegram",
+    "spotify.com": "Spotify",
+    "threads.net": "Threads",
+    "pinterest.com": "Pinterest",
+    "github.com": "GitHub",
+    "snapchat.com": "Snapchat",
+}
+
+
+def _unwrap_redirect_url(url: Optional[str]) -> Optional[str]:
+    """Resolve a YouTube ``/redirect?q=...`` link (or a plain / scheme-less URL) to its target."""
+    if not url or not isinstance(url, str):
+        return None
+    text = url.strip()
+    if not text:
+        return None
+    candidate = text if "://" in text else f"https://{text}"
+    parsed = urlparse(candidate)
+    host = (parsed.netloc or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if host in ("youtube.com", "m.youtube.com") and parsed.path.startswith("/redirect"):
+        targets = parse_qs(parsed.query).get("q")
+        if targets and targets[0]:
+            return _unwrap_redirect_url(targets[0])
+        return None
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return candidate
+    return None
+
+
+def _external_url_from_link(link_view: Any, display: Optional[str]) -> Optional[str]:
+    if isinstance(link_view, dict):
+        for node in walk(link_view):
+            endpoint = node.get("urlEndpoint")
+            if isinstance(endpoint, dict):
+                resolved = _unwrap_redirect_url(endpoint.get("url"))
+                if resolved:
+                    return resolved
+            command = node.get("commandMetadata")
+            if isinstance(command, dict):
+                web = command.get("webCommandMetadata")
+                if isinstance(web, dict):
+                    resolved = _unwrap_redirect_url(web.get("url"))
+                    if resolved:
+                        return resolved
+    if display:
+        return _unwrap_redirect_url(display)
+    return None
+
+
+def _link_title_from_url(url: str) -> str:
+    host = (urlparse(url).netloc or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    for domain, title in _LINK_TITLES.items():
+        if host == domain or host.endswith("." + domain):
+            return title
+    return host or url
+
+
+def _parse_channel_link(vm: Any) -> Optional[ChannelLink]:
+    if not isinstance(vm, dict):
+        return None
+    title = (text_of(vm.get("title")) or "").strip()
+    display_raw = text_of(vm.get("link")) if isinstance(vm.get("link"), dict) else None
+    display = display_raw.strip() if isinstance(display_raw, str) and display_raw.strip() else None
+    url = _external_url_from_link(vm.get("link"), display)
+    if not url:
+        return None
+    favicon_url = None
+    favicon = vm.get("favicon")
+    sources = []
+    if isinstance(favicon, dict):
+        sources = [
+            source
+            for source in (favicon.get("sources") or [])
+            if isinstance(source, dict) and source.get("url")
+        ]
+    if sources:
+        best = max(sources, key=lambda s: ((s.get("width") or 0) * (s.get("height") or 0), s.get("width") or 0))
+        favicon_url = best.get("url")
+    return ChannelLink(
+        title=title or _link_title_from_url(url),
+        url=url,
+        display_url=display,
+        favicon_url=favicon_url,
+    )
+
+
+def parse_channel_links(data: Any) -> List[ChannelLink]:
+    """Parse external links from a channel About-panel response.
+
+    Falls back to the channel home response's ``microformat`` ``sameAs`` URLs (title derived from
+    the domain) when no ``channelExternalLinkViewModel`` entries are present.
+    """
+    links: List[ChannelLink] = []
+    seen = set()
+    for vm in find_all(data, "channelExternalLinkViewModel"):
+        link = _parse_channel_link(vm)
+        if link and (link.title, link.url) not in seen:
+            seen.add((link.title, link.url))
+            links.append(link)
+    if links:
+        return links
+
+    for node in walk(data):
+        same_as = node.get("sameAs")
+        if isinstance(same_as, list):
+            for raw_url in same_as:
+                url = _unwrap_redirect_url(raw_url)
+                if not url:
+                    continue
+                title = _link_title_from_url(url)
+                if (title, url) in seen:
+                    continue
+                seen.add((title, url))
+                display = raw_url.split("://", 1)[-1].rstrip("/")
+                links.append(ChannelLink(title=title, url=url, display_url=display))
+            if links:
+                break
+    return links
+
+
+def parse_channel_about_token(data: Any) -> Optional[str]:
+    """Find the continuation token that loads a channel's About/Info panel (description, links)."""
+    for node in walk(data):
+        endpoint = node.get("showEngagementPanelEndpoint")
+        if isinstance(endpoint, dict):
+            token = _token_within(endpoint)
+            if token:
+                return token
+    return None
+
+
 def parse_channel_browse(data: Any, channel_id: Optional[str] = None) -> Channel:
     """Parse the channel home page (``/browse`` with ``browseId=UC...``)."""
     meta = ((data.get("metadata") or {}).get("channelMetadataRenderer")) or {}
@@ -635,6 +783,7 @@ def parse_channel_browse(data: Any, channel_id: Optional[str] = None) -> Channel
                 channel.verified = True
                 break
 
+    channel.links = parse_channel_links(data)
     return channel
 
 

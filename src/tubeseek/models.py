@@ -68,12 +68,26 @@ def _best_thumbnail(thumbnails: List[Thumbnail], fallback_url: Optional[str] = N
     return None
 
 
+@dataclass(frozen=True)
+class ChannelLink:
+    """An external link from a channel's About/Info panel (e.g. Facebook, Instagram, TikTok)."""
+
+    title: str
+    url: str
+    display_url: Optional[str] = None
+    favicon_url: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return _to_jsonable(self)
+
+
 @dataclass
 class Channel:
     """A YouTube channel.
 
-    When returned from :meth:`TubeSeek.channel`, most fields are populated. When attached to a
-    :class:`Video` or :class:`Playlist` (``video.channel``), only ``id`` / ``title`` / ``handle`` /
+    When returned from :meth:`TubeSeek.channel`, most fields are populated (including
+    :attr:`links` from the channel's Info/About panel). When attached to a :class:`Video` or
+    :class:`Playlist` (``video.channel``), only ``id`` / ``title`` / ``handle`` /
     ``thumbnails`` are guaranteed.
 
     ``verified`` is ``True`` when the channel carries a verification checkmark or an official
@@ -90,6 +104,7 @@ class Channel:
     video_count: Optional[int] = None
     video_count_text: Optional[str] = None
     verified: bool = False
+    links: List[ChannelLink] = field(default_factory=list)
     raw: dict = field(default_factory=dict, repr=False, compare=False)
 
     @property

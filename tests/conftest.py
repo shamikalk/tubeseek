@@ -599,7 +599,43 @@ CHANNEL_BROWSE_D = {
                     },
                     "description": {
                         "descriptionPreviewViewModel": {
-                            "description": {"content": "Header description"}
+                            "description": {"content": "Header description"},
+                            "rendererContext": {
+                                "commandContext": {
+                                    "onTap": {
+                                        "innertubeCommand": {
+                                            "showEngagementPanelEndpoint": {
+                                                "engagementPanel": {
+                                                    "engagementPanelSectionListRenderer": {
+                                                        "content": {
+                                                            "sectionListRenderer": {
+                                                                "contents": [
+                                                                    {
+                                                                        "itemSectionRenderer": {
+                                                                            "contents": [
+                                                                                {
+                                                                                    "continuationItemRenderer": {
+                                                                                        "continuationEndpoint": {
+                                                                                            "continuationCommand": {
+                                                                                                "token": "CHANNEL_ABOUT_D",
+                                                                                                "request": "CONTINUATION_REQUEST_TYPE_BROWSE",
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            ]
+                                                                        }
+                                                                    }
+                                                                ]
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                         }
                     },
                     "image": {
@@ -624,6 +660,86 @@ CHANNEL_BROWSE_D = {
             }
         }
     },
+}
+
+def _make_external_link(
+    title: str,
+    display: str,
+    target: str,
+    *,
+    favicon_64: str = "https://encrypted-tbn0.gstatic.com/favicon?size=64",
+) -> dict:
+    redirect = (
+        "https://www.youtube.com/redirect?event=channel_description&q="
+        + target.replace(":", "%3A").replace("/", "%2F")
+    )
+    return {
+        "channelExternalLinkViewModel": {
+            "title": {"content": title},
+            "link": {
+                "content": display,
+                "commandRuns": [
+                    {
+                        "startIndex": 0,
+                        "length": len(display),
+                        "onTap": {
+                            "innertubeCommand": {
+                                "commandMetadata": {
+                                    "webCommandMetadata": {"url": redirect}
+                                },
+                                "urlEndpoint": {"url": redirect},
+                            }
+                        },
+                    }
+                ],
+            },
+            "favicon": {
+                "sources": [
+                    {"url": "https://encrypted-tbn0.gstatic.com/favicon?size=16", "width": 16, "height": 16},
+                    {"url": favicon_64, "width": 64, "height": 64},
+                ]
+            },
+        }
+    }
+
+
+CHANNEL_ABOUT_D = {
+    "onResponseReceivedEndpoints": [
+        {
+            "appendContinuationItemsAction": {
+                "continuationItems": [
+                    {
+                        "aboutChannelRenderer": {
+                            "metadata": {
+                                "aboutChannelViewModel": {
+                                    "channelId": CHANNEL_D,
+                                    "description": "Calming beats to relax/study to.",
+                                    "country": "United States",
+                                    "links": [
+                                        _make_external_link(
+                                            "Facebook",
+                                            "facebook.com/LofiGirl",
+                                            "https://www.facebook.com/LofiGirl",
+                                        ),
+                                        _make_external_link(
+                                            "Instagram",
+                                            "instagram.com/lofigirl",
+                                            "https://www.instagram.com/lofigirl/",
+                                        ),
+                                        _make_external_link(
+                                            "TikTok",
+                                            "tiktok.com/@lofigirl",
+                                            "https://www.tiktok.com/@lofigirl",
+                                        ),
+                                    ],
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
 }
 
 CHANNEL_BROWSE_C = {
@@ -1120,6 +1236,7 @@ class FakeYouTube:
             "CHSHORTS_P2": CHANNEL_SHORTS_PAGE_2,
             "CHPLAYLISTS_P2": CHANNEL_PLAYLISTS_PAGE_2,
             "PLAYLIST_PAGE_2": PLAYLIST_PAGE_2,
+            "CHANNEL_ABOUT_D": CHANNEL_ABOUT_D,
         }
         self.next_continuations = {"RELATED_PAGE_2": RELATED_PAGE_2}
         self.channel_browses: Dict[str, dict] = {

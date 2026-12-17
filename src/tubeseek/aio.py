@@ -41,8 +41,10 @@ from .models import (
     Video,
 )
 from .parsing import (
+    parse_channel_about_token,
     parse_channel_browse,
     parse_channel_items,
+    parse_channel_links,
     parse_oembed,
     parse_playlist_browse,
     parse_player,
@@ -405,6 +407,18 @@ class AsyncTubeSeek:
         parsed = parse_channel_browse(data, channel_id)
         if not parsed.title:
             raise NotFoundError(f"Channel {channel!r} was not found.")
+
+        # Extra request: the About/Info panel holds the external links ("Links" section).
+        about_token = parse_channel_about_token(data)
+        if about_token:
+            try:
+                about = await self._post("browse", {"continuation": about_token})
+            except (HTTPError, NetworkError):
+                about = None
+            if isinstance(about, dict):
+                links = parse_channel_links(about)
+                if links:
+                    parsed.links = links
         return parsed
 
     async def _channel_tab(self, channel: str, kind: str, limit: Optional[int]) -> Page:

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from conftest import (
     CHANNEL_A,
+    CHANNEL_ABOUT_D,
     CHANNEL_B,
     CHANNEL_BROWSE_A,
     CHANNEL_BROWSE_C,
@@ -45,8 +46,10 @@ from tubeseek.parsing import (
     find_all,
     find_continuation,
     find_first,
+    parse_channel_about_token,
     parse_channel_browse,
     parse_channel_items,
+    parse_channel_links,
     parse_channel_renderer,
     parse_lockup,
     parse_oembed,
@@ -615,6 +618,108 @@ def test_parse_channel_browse_fallbacks():
     empty = parse_channel_browse({}, None)
     assert empty.id is None
     assert empty.title == ""
+
+
+def test_parse_channel_about_token_and_links():
+    assert parse_channel_about_token(CHANNEL_BROWSE_D) == "CHANNEL_ABOUT_D"
+    assert parse_channel_about_token(CHANNEL_BROWSE_A) is None
+
+    links = parse_channel_links(CHANNEL_ABOUT_D)
+    assert [link.title for link in links] == ["Facebook", "Instagram", "TikTok"]
+    assert [link.display_url for link in links] == [
+        "facebook.com/LofiGirl",
+        "instagram.com/lofigirl",
+        "tiktok.com/@lofigirl",
+    ]
+    assert [link.url for link in links] == [
+        "https://www.facebook.com/LofiGirl",
+        "https://www.instagram.com/lofigirl/",
+        "https://www.tiktok.com/@lofigirl",
+    ]
+    assert links[0].favicon_url == "https://encrypted-tbn0.gstatic.com/favicon?size=64"
+    assert links[0].to_dict() == {
+        "title": "Facebook",
+        "url": "https://www.facebook.com/LofiGirl",
+        "display_url": "facebook.com/LofiGirl",
+        "favicon_url": "https://encrypted-tbn0.gstatic.com/favicon?size=64",
+    }
+
+
+def test_parse_channel_links_fallbacks_and_same_as():
+    data = {
+        "onResponseReceivedEndpoints": [
+            {
+                "appendContinuationItemsAction": {
+                    "continuationItems": [
+                        {
+                            "aboutChannelRenderer": {
+                                "metadata": {
+                                    "aboutChannelViewModel": {
+                                        "links": [
+                                            {
+                                                "channelExternalLinkViewModel": {
+                                                    "title": {"content": "My Site"},
+                                                    "link": {"content": "example.com/me"},
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    links = parse_channel_links(data)
+    assert [(link.title, link.url, link.display_url, link.favicon_url) for link in links] == [
+        ("My Site", "https://example.com/me", "example.com/me", None)
+    ]
+
+    # About link without a title falls back to the domain name.
+    untitled = {
+        "channelExternalLinkViewModel": {
+            "link": {
+                "content": "github.com/example",
+                "commandRuns": [
+                    {
+                        "onTap": {
+                            "innertubeCommand": {
+                                "urlEndpoint": {"url": "https://github.com/example"}
+                            }
+                        }
+                    }
+                ],
+            }
+        }
+    }
+    assert parse_channel_links(untitled)[0].title == "GitHub"
+
+    home = {
+        "microformat": {
+            "microformatDataRenderer": {
+                "channelProfileMicroformatDetails": {
+                    "profilePage": {
+                        "mainEntity": {
+                            "sameAs": [
+                                "https://www.facebook.com/X",
+                                "https://x.com/x",
+                                "https://example.org/me",
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fallback = parse_channel_links(home)
+    assert [(link.title, link.url, link.display_url) for link in fallback] == [
+        ("Facebook", "https://www.facebook.com/X", "www.facebook.com/X"),
+        ("X (Twitter)", "https://x.com/x", "x.com/x"),
+        ("example.org", "https://example.org/me", "example.org/me"),
+    ]
+    assert parse_channel_links({}) == []
 
 
 def test_parse_channel_items_respects_kind():

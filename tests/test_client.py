@@ -517,9 +517,30 @@ def test_channel_by_id(fake, make_client):
 
     # No handle lookup page needed for a direct id.
     assert gets_to(fake, "www.youtube.com") == []
-    [browse] = posts_to(fake, "browse")
-    assert body_of(browse)["browseId"] == CHANNEL_D
-    assert "params" not in body_of(browse)
+    browses = posts_to(fake, "browse")
+    assert len(browses) == 2  # home page + About/Info panel (links)
+    assert body_of(browses[0])["browseId"] == CHANNEL_D
+    assert "params" not in body_of(browses[0])
+    assert body_of(browses[1])["continuation"] == "CHANNEL_ABOUT_D"
+
+    assert [link.title for link in channel.links] == ["Facebook", "Instagram", "TikTok"]
+    assert [link.url for link in channel.links] == [
+        "https://www.facebook.com/LofiGirl",
+        "https://www.instagram.com/lofigirl/",
+        "https://www.tiktok.com/@lofigirl",
+    ]
+    assert [link.display_url for link in channel.links] == [
+        "facebook.com/LofiGirl",
+        "instagram.com/lofigirl",
+        "tiktok.com/@lofigirl",
+    ]
+    assert channel.links[0].favicon_url == "https://encrypted-tbn0.gstatic.com/favicon?size=64"
+    assert channel.to_dict()["links"][0] == {
+        "title": "Facebook",
+        "url": "https://www.facebook.com/LofiGirl",
+        "display_url": "facebook.com/LofiGirl",
+        "favicon_url": "https://encrypted-tbn0.gstatic.com/favicon?size=64",
+    }
 
 
 def test_channel_by_handle_uses_canonical_page_and_caches(fake, make_client):
@@ -532,11 +553,14 @@ def test_channel_by_handle_uses_canonical_page_and_caches(fake, make_client):
     assert len(page_requests) == 1
     assert str(page_requests[0].url) == "https://www.youtube.com/@LofiGirl"
 
-    # Resolving the same handle again is served from cache (only the browse call is new).
+    # Resolving the same handle again is served from cache (only the channel browses are new).
     fake.requests.clear()
     again = yt.channel("@LofiGirl")
     assert again.id == CHANNEL_D
-    assert [endpoint_of(r) for r in fake.requests] == ["browse"]
+    assert [endpoint_of(r) for r in fake.requests] == ["browse", "browse"]
+    assert body_of(fake.requests[0])["browseId"] == CHANNEL_D
+    assert body_of(fake.requests[1])["continuation"] == "CHANNEL_ABOUT_D"
+    assert [link.title for link in again.links] == ["Facebook", "Instagram", "TikTok"]
 
 
 def test_channel_by_url_handle_and_channel_url(fake, make_client):

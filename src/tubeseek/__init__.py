@@ -47,6 +47,7 @@ from .models import (
     AsyncSearchResults,
     Caption,
     Channel,
+    ChannelLink,
     Page,
     Playlist,
     SearchResults,
@@ -70,6 +71,7 @@ __all__ = [
     # models
     "Video",
     "Channel",
+    "ChannelLink",
     "Playlist",
     "Thumbnail",
     "Caption",

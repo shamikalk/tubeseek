@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 
-from tubeseek.models import Caption, Channel, Page, Playlist, SearchResults, Thumbnail, Video, _to_jsonable
+from tubeseek.models import Caption, Channel, ChannelLink, Page, Playlist, SearchResults, Thumbnail, Video, _to_jsonable
 
 
 def make_video(video_id="vid00000001", **kwargs):
@@ -122,6 +122,7 @@ def test_to_dict_excludes_raw_private_and_callable_fields():
         "thumbnails": [],
         "subscribers": 100,
         "verified": False,
+        "links": [],
     }
 
     # Fully JSON serialisable.
@@ -130,6 +131,37 @@ def test_to_dict_excludes_raw_private_and_callable_fields():
     channel_data = channel.to_dict()
     assert "raw" not in channel_data
     assert "subscribers_text" not in channel_data
+    assert channel_data["links"] == []
+
+
+def test_channel_links_to_dict():
+    channel = Channel(
+        id="UC1",
+        title="SGM Tunes",
+        handle="@SGMTunes",
+        links=[
+            ChannelLink(
+                title="Facebook",
+                url="https://www.facebook.com/SGMTunesFB",
+                display_url="facebook.com/SGMTunesFB",
+                favicon_url="https://encrypted-tbn0.gstatic.com/favicon?size=64",
+            ),
+            ChannelLink(title="TikTok", url="https://www.tiktok.com/@sgmtunes"),
+        ],
+    )
+    data = channel.to_dict()
+    assert data["links"] == [
+        {
+            "title": "Facebook",
+            "url": "https://www.facebook.com/SGMTunesFB",
+            "display_url": "facebook.com/SGMTunesFB",
+            "favicon_url": "https://encrypted-tbn0.gstatic.com/favicon?size=64",
+        },
+        {"title": "TikTok", "url": "https://www.tiktok.com/@sgmtunes"},
+    ]
+    json.dumps(data)
+    assert channel.links[0].to_dict()["title"] == "Facebook"
+    assert channel.links[0].display_url == "facebook.com/SGMTunesFB"
 
 
 def test_to_dict_omits_playlist_callables_and_internal_fields():
