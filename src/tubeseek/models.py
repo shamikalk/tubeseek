@@ -109,7 +109,7 @@ class Channel:
 
     @property
     def name(self) -> str:
-        """Alias for :attr:`title` (matches ``author.name`` in yt-search)."""
+        """Alias for :attr:`title`."""
         return self.title
 
     @property
@@ -195,22 +195,22 @@ class Video:
 
     @property
     def video_id(self) -> str:
-        """Alias for :attr:`id` (matches ``videoId`` in yt-search)."""
+        """Alias for :attr:`id`."""
         return self.id
 
     @property
     def seconds(self) -> Optional[int]:
-        """Alias for :attr:`duration` in seconds (matches ``seconds`` in yt-search)."""
+        """Alias for :attr:`duration` in seconds."""
         return self.duration
 
     @property
     def timestamp(self) -> Optional[str]:
-        """Duration formatted as ``H:MM:SS`` / ``M:SS`` (matches ``timestamp`` in yt-search)."""
+        """Duration formatted as ``H:MM:SS`` / ``M:SS``."""
         return self.duration_text
 
     @property
     def ago(self) -> Optional[str]:
-        """Relative publish time such as ``"3 years ago"`` (matches ``ago`` in yt-search)."""
+        """Relative publish time such as ``"3 years ago"``."""
         return self.published_text
 
     @property
@@ -220,12 +220,12 @@ class Video:
 
     @property
     def image(self) -> Optional[str]:
-        """Alias for :attr:`thumbnail_url` (matches ``image`` in yt-search)."""
+        """Alias for :attr:`thumbnail_url`."""
         return self.thumbnail_url
 
     @property
     def author(self) -> Optional[Channel]:
-        """Alias for :attr:`channel` (matches ``author`` in yt-search)."""
+        """Alias for :attr:`channel`."""
         return self.channel
 
     @property
@@ -235,7 +235,7 @@ class Video:
 
     @property
     def genre(self) -> Optional[str]:
-        """Lower-case :attr:`category` (matches ``genre`` in yt-search)."""
+        """Lower-case :attr:`category`."""
         return self.category.lower() if self.category else None
 
     @property
@@ -293,22 +293,22 @@ class Playlist:
 
     @property
     def list_id(self) -> str:
-        """Alias for :attr:`id` (matches ``listId`` in yt-search)."""
+        """Alias for :attr:`id`."""
         return self.id
 
     @property
     def author(self) -> Optional[Channel]:
-        """Alias for :attr:`channel` (matches ``author`` in yt-search)."""
+        """Alias for :attr:`channel`."""
         return self.channel
 
     @property
     def image(self) -> Optional[str]:
-        """Alias for :attr:`thumbnail_url` (matches ``image`` in yt-search)."""
+        """Alias for :attr:`thumbnail_url`."""
         return self.thumbnail_url
 
     @property
     def size(self) -> int:
-        """Total number of videos in the playlist (matches ``size`` in yt-search)."""
+        """Total number of videos in the playlist."""
         if self.video_count is not None:
             return self.video_count
         return len(self.videos)
@@ -464,7 +464,7 @@ class SearchResults(Page[SearchItem]):
 
     @property
     def accounts(self) -> List[Channel]:
-        """Alias for :attr:`channels` (matches ``accounts`` in yt-search)."""
+        """Alias for :attr:`channels`."""
         return self.channels
 
     @property
@@ -473,12 +473,12 @@ class SearchResults(Page[SearchItem]):
 
     @property
     def lists(self) -> List[Playlist]:
-        """Alias for :attr:`playlists` (matches ``lists`` in yt-search)."""
+        """Alias for :attr:`playlists`."""
         return self.playlists
 
     @property
     def all(self) -> List[SearchItem]:
-        """Every item in the results, in YouTube's order (matches ``all`` in yt-search)."""
+        """Every item in the results, in YouTube's order."""
         return list(self.items)
 
     def next_page(self) -> Optional["SearchResults"]:
