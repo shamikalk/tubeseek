@@ -52,9 +52,7 @@ _ISO_DURATION_RE = re.compile(
 )
 
 
-# --------------------------------------------------------------------------- ids
-
-
+#ids
 def _looks_like_url(value: str) -> bool:
     return "://" in value or value.startswith("www.") or "youtube.com" in value or "youtu.be" in value
 
@@ -142,9 +140,7 @@ def parse_channel_ref(value: str) -> Tuple[str, str]:
     return ("query", raw)
 
 
-# --------------------------------------------------------------------------- numbers / durations
-
-
+#numbers / durations
 def parse_count(value: Any) -> Optional[int]:
     """Parse a human count such as ``"1.2M views"``, ``"15.8M subscribers"`` or ``"1,234 views"`` -> int."""
     if value is None:
@@ -209,9 +205,7 @@ def parse_iso_duration(value: Optional[str]) -> Optional[int]:
     return int(days * 86400 + hours * 3600 + minutes * 60 + seconds)
 
 
-# --------------------------------------------------------------------------- dates
-
-
+#dates
 def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
     """Parse an ISO-8601 timestamp (``2024-01-15T12:30:00Z`` / ``...+00:00``) into an aware datetime."""
     if not value or not isinstance(value, str):

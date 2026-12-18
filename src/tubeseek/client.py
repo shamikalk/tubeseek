@@ -60,7 +60,12 @@ CHANNEL_TAB_PARAMS = {
 
 _RETRY_STATUSES = (429, 500, 502, 503, 504)
 _CANONICAL_CHANNEL_RE = re.compile(
-    r'<link rel="canonical" href="https://www\.youtube\.com/channel/(UC[\w-]{22})"'
+    r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']https?://(?:www\.)?youtube\.com/channel/(UC[\w-]{22})',
+    re.IGNORECASE,
+)
+_CANONICAL_CHANNEL_RE_ALT = re.compile(
+    r'<link[^>]+href=["\']https?://(?:www\.)?youtube\.com/channel/(UC[\w-]{22})["\'][^>]+rel=["\']canonical["\']',
+    re.IGNORECASE,
 )
 
 
@@ -68,6 +73,62 @@ def _filter_shorts(items: List[Any], include_shorts: bool) -> List[Any]:
     if include_shorts:
         return items
     return [item for item in items if not (isinstance(item, Video) and item.is_short)]
+
+
+def _compact_text(value: str) -> str:
+    return re.sub(r"[\W_]+", "", value.casefold(), flags=re.UNICODE)
+
+
+def _tokens(value: str) -> set:
+    return {token for token in re.findall(r"\w+", value.casefold(), flags=re.UNICODE) if token}
+
+
+def _normalize_handle(value: str) -> str:
+    return value.strip().lstrip("@").casefold()
+
+
+def _channel_matches_query(channel: Channel, query: str) -> bool:
+    """Relevance check for plain-name channel lookup (token / compact-string match)."""
+    cleaned = query.strip()
+    if cleaned.startswith("@"):
+        cleaned = cleaned[1:]
+    q_compact = _compact_text(cleaned)
+    if not q_compact:
+        return False
+    q_tokens = _tokens(cleaned)
+    for candidate in (channel.title or "", channel.handle or ""):
+        c_compact = _compact_text(candidate)
+        if not c_compact:
+            continue
+        if q_compact == c_compact:
+            return True
+        c_tokens = _tokens(candidate)
+        if q_tokens and q_tokens <= c_tokens:
+            return True
+        if c_tokens and c_tokens <= q_tokens and len(c_tokens) >= 2:
+            return True
+        shorter = min(len(q_compact), len(c_compact))
+        longer = max(len(q_compact), len(c_compact))
+        if (
+            shorter >= 4
+            and shorter >= 0.6 * longer
+            and (q_compact in c_compact or c_compact in q_compact)
+        ):
+            return True
+    return False
+
+
+def _channel_ref_matches(channel: Channel, kind: str, value: str) -> bool:
+    """Strict check for a handle or /c/ /user/ URL path resolved through channel search."""
+    if kind == "handle":
+        return bool(
+            channel.handle and _normalize_handle(channel.handle) == _normalize_handle(value)
+        )
+    segment = value.rstrip("/").split("/")[-1].lstrip("@")
+    if channel.handle and _normalize_handle(channel.handle) == _normalize_handle(segment):
+        return True
+    title_compact = _compact_text(channel.title or "")
+    return bool(title_compact and title_compact == _compact_text(segment))
 
 
 class TubeSeek:
@@ -128,7 +189,7 @@ class TubeSeek:
         )
         self._channel_id_cache: dict = {}
 
-    # ------------------------------------------------------------------ lifecycle / transport
+    #lifecycle / transport
 
     def _default_headers(self) -> dict:
         return {
@@ -221,7 +282,7 @@ class TubeSeek:
         page._expand(limit)
         return page
 
-    # ------------------------------------------------------------------ comment counts
+    #comment counts
 
     def _comment_count_for(self, video_id: str) -> Optional[int]:
         """Fetch a single video's comment count from its ``/next`` (watch-next) response."""
@@ -248,7 +309,7 @@ class TubeSeek:
             if video.comment_count is None and counts.get(video.id) is not None:
                 video.comment_count = counts[video.id]
 
-    # ------------------------------------------------------------------ search
+    #search
 
     def search(
         self,
@@ -276,13 +337,18 @@ class TubeSeek:
             features: Any of ``"hd"``, ``"4k"``, ``"subtitles"``, ``"cc"``, ``"live"``,
                 ``"creative_commons"``, ``"3d"``, ``"360"``, ``"hdr"``, ``"vr180"``,
                 ``"location"``, ``"purchased"``.
-            limit: Maximum number of results to collect (auto-paginates). ``None`` returns the
-                first page (~20 results) and lets you call :meth:`SearchResults.next_page`.
-            include_shorts: Set to ``False`` to drop Shorts from the results.
+            limit: Maximum number of *items in the mixed result stream* to collect
+                (videos, Shorts, channels and playlists all count toward ``limit``). Use
+                ``type="video"`` and/or ``include_shorts=False`` to count only regular videos.
+                ``None`` returns the first page (~20 results) and lets you call
+                :meth:`SearchResults.next_page`.
+            include_shorts: Set to ``False`` to drop Shorts from the results. Shorts still count
+                toward ``limit`` when this is ``True``.
 
         Returns:
             A :class:`SearchResults` page. Use ``.videos``, ``.live``, ``.shorts``,
             ``.channels``, ``.playlists`` (aliases ``.accounts`` / ``.lists``) or ``.all``.
+            Groups may be empty depending on what YouTube returns for the query.
         """
         if not isinstance(query, str) or not query.strip():
             raise InvalidInputError("query must be a non-empty string")
@@ -333,7 +399,12 @@ class TubeSeek:
         limit: Optional[int] = None,
         include_shorts: bool = True,
     ) -> SearchResults:
-        """Search only videos. See :meth:`search` for the arguments."""
+        """Search only regular videos (``type="video"``).
+
+        Returns a :class:`SearchResults` (use ``.videos`` or iterate it). Shorts are included
+        unless ``include_shorts=False``; ``limit`` counts all returned items. See
+        :meth:`search` for the arguments.
+        """
         return self.search(
             query,
             type="video",
@@ -346,11 +417,15 @@ class TubeSeek:
         )
 
     def search_channels(self, query: str, *, limit: Optional[int] = None) -> SearchResults:
-        """Search only channels. See :meth:`search` for the arguments."""
+        """Search only channels and return a :class:`SearchResults` (use ``.channels``).
+
+        Channel objects in search results are lightweight (for example ``video_count`` and
+        ``links`` may be missing/empty); call :meth:`channel` with the id for full details.
+        """
         return self.search(query, type="channel", limit=limit)
 
     def search_playlists(self, query: str, *, limit: Optional[int] = None) -> SearchResults:
-        """Search only playlists. See :meth:`search` for the arguments."""
+        """Search only playlists and return a :class:`SearchResults` (use ``.playlists``)."""
         return self.search(query, type="playlist", limit=limit)
 
     def suggest(
@@ -371,7 +446,7 @@ class TubeSeek:
         )
         return parse_suggestions(response.text)
 
-    # ------------------------------------------------------------------ videos
+    #videos
 
     def video(self, video: str) -> Video:
         """Fetch full details for a video id or URL.
@@ -443,7 +518,7 @@ class TubeSeek:
         self._enrich_comment_counts(page.items)
         return page
 
-    # ------------------------------------------------------------------ channels
+    #channels
 
     def _resolve_channel_id(self, kind: str, value: str) -> str:
         if kind == "id":
@@ -457,23 +532,43 @@ class TubeSeek:
             path = value if value.startswith("/") else f"/{value}"
             try:
                 response = self._get(f"{YOUTUBE_BASE}{path}")
-                match = _CANONICAL_CHANNEL_RE.search(response.text)
+                match = _CANONICAL_CHANNEL_RE.search(response.text) or _CANONICAL_CHANNEL_RE_ALT.search(response.text)
                 if match:
                     self._channel_id_cache[cache_key] = match.group(1)
                     return match.group(1)
             except (HTTPError, NetworkError):
                 pass
 
-        query = value.lstrip("@").strip("/").split("/")[-1] if kind != "query" else value
-        results = self.search_channels(query, limit=3)
+            # Do not return an unrelated channel from a fuzzy search: require an exact
+            # handle (or, for /c/ and /user/ paths, an exact title) match.
+            query = value.lstrip("@").strip("/").split("/")[-1]
+            results = self.search_channels(query, limit=5)
+            for item in results.items:
+                if (
+                    isinstance(item, Channel)
+                    and item.id
+                    and _channel_ref_matches(item, kind, value)
+                ):
+                    self._channel_id_cache[cache_key] = item.id
+                    return item.id
+            raise NotFoundError(f"Could not resolve channel {value!r} to a YouTube channel.")
+
+        results = self.search_channels(value, limit=5)
         for item in results.items:
-            if isinstance(item, Channel) and item.id:
+            if isinstance(item, Channel) and item.id and _channel_matches_query(item, value):
                 self._channel_id_cache[cache_key] = item.id
                 return item.id
-        raise NotFoundError(f"Could not resolve {value!r} to a YouTube channel.")
+        raise NotFoundError(f"No YouTube channel matched the name {value!r}.")
 
     def channel(self, channel: str) -> Channel:
-        """Fetch a channel by id (``UC...``), handle (``@name``), URL or channel name."""
+        """Fetch a channel by id (``UC...``), handle (``@name``), URL or channel name.
+
+        Handles and URLs must resolve canonically (or match an exact handle/title); otherwise
+        :class:`NotFoundError` is raised. Plain names use a channel search with a relevance
+        check (token/compact-string match), so random text does not return an unrelated channel.
+        Search payloads are lightweight; this method returns the full channel including
+        ``links`` from the About/Info panel.
+        """
         kind, value = parse_channel_ref(channel)
         channel_id = self._resolve_channel_id(kind, value)
         data = self._post("browse", {"browseId": channel_id})
@@ -529,7 +624,7 @@ class TubeSeek:
         """Public playlists of a channel (paginated :class:`Page` of :class:`Playlist`)."""
         return self._channel_tab(channel, "playlists", limit)
 
-    # ------------------------------------------------------------------ playlists
+    #playlists
 
     def playlist(self, playlist: str, *, limit: Optional[int] = None) -> Playlist:
         """Fetch a playlist (id or URL) with its videos.
@@ -582,6 +677,8 @@ class TubeSeek:
                 videos.extend(following.videos)
                 page = following
             result.videos = videos[:limit]
+            # Keep unreturned videos from fetched pages so next_page() does not skip them.
+            result._pending = videos[limit:]
             result.continuation = page.continuation
             result._fetch_next = page._fetch_next
             result._next_index = page._next_index

@@ -18,7 +18,10 @@ from .client import (
     YOUTUBE_BASE,
     INNERTUBE_CLIENT_VERSION,
     _CANONICAL_CHANNEL_RE,
+    _CANONICAL_CHANNEL_RE_ALT,
     _RETRY_STATUSES,
+    _channel_matches_query,
+    _channel_ref_matches,
     _filter_shorts,
 )
 from .errors import (
@@ -73,6 +76,7 @@ def _to_async_playlist(playlist: Playlist) -> AsyncPlaylist:
         videos=list(playlist.videos),
         continuation=playlist.continuation,
         _next_index=playlist._next_index,
+        _pending=list(playlist._pending),
         raw=playlist.raw,
     )
 
@@ -121,7 +125,7 @@ class AsyncTubeSeek:
         )
         self._channel_id_cache: dict = {}
 
-    # ------------------------------------------------------------------ lifecycle / transport
+    #lifecycle / transport
 
     def _default_headers(self) -> dict:
         return {
@@ -226,7 +230,7 @@ class AsyncTubeSeek:
         page._fetch_next = current._fetch_next
         return page
 
-    # ------------------------------------------------------------------ comment counts
+    #comment counts
 
     async def _comment_count_for(self, video_id: str) -> Optional[int]:
         """Fetch a single video's comment count from its ``/next`` (watch-next) response."""
@@ -256,7 +260,7 @@ class AsyncTubeSeek:
             if video.comment_count is None and counts.get(video.id) is not None:
                 video.comment_count = counts[video.id]
 
-    # ------------------------------------------------------------------ search
+    #search
 
     async def search(
         self,
@@ -358,7 +362,7 @@ class AsyncTubeSeek:
         )
         return parse_suggestions(response.text)
 
-    # ------------------------------------------------------------------ videos
+    #videos
 
     async def video(self, video: str) -> Video:
         video_id = extract_video_id(video)
@@ -423,7 +427,7 @@ class AsyncTubeSeek:
         await self._enrich_comment_counts(page.items)
         return page  # type: ignore[return-value]
 
-    # ------------------------------------------------------------------ channels
+    #channels
 
     async def _resolve_channel_id(self, kind: str, value: str) -> str:
         if kind == "id":
@@ -437,20 +441,31 @@ class AsyncTubeSeek:
             path = value if value.startswith("/") else f"/{value}"
             try:
                 response = await self._get(f"{YOUTUBE_BASE}{path}")
-                match = _CANONICAL_CHANNEL_RE.search(response.text)
+                match = _CANONICAL_CHANNEL_RE.search(response.text) or _CANONICAL_CHANNEL_RE_ALT.search(response.text)
                 if match:
                     self._channel_id_cache[cache_key] = match.group(1)
                     return match.group(1)
             except (HTTPError, NetworkError):
                 pass
 
-        query = value.lstrip("@").strip("/").split("/")[-1] if kind != "query" else value
-        results = await self.search_channels(query, limit=3)
+            query = value.lstrip("@").strip("/").split("/")[-1]
+            results = await self.search_channels(query, limit=5)
+            for item in results.items:
+                if (
+                    isinstance(item, Channel)
+                    and item.id
+                    and _channel_ref_matches(item, kind, value)
+                ):
+                    self._channel_id_cache[cache_key] = item.id
+                    return item.id
+            raise NotFoundError(f"Could not resolve channel {value!r} to a YouTube channel.")
+
+        results = await self.search_channels(value, limit=5)
         for item in results.items:
-            if isinstance(item, Channel) and item.id:
+            if isinstance(item, Channel) and item.id and _channel_matches_query(item, value):
                 self._channel_id_cache[cache_key] = item.id
                 return item.id
-        raise NotFoundError(f"Could not resolve {value!r} to a YouTube channel.")
+        raise NotFoundError(f"No YouTube channel matched the name {value!r}.")
 
     async def channel(self, channel: str) -> Channel:
         kind, value = parse_channel_ref(channel)
@@ -505,7 +520,7 @@ class AsyncTubeSeek:
     async def channel_playlists(self, channel: str, *, limit: Optional[int] = None) -> Page:
         return await self._channel_tab(channel, "playlists", limit)
 
-    # ------------------------------------------------------------------ playlists
+    #playlists
 
     async def playlist(self, playlist: str, *, limit: Optional[int] = None) -> Playlist:
         playlist_id = extract_playlist_id(playlist)
@@ -554,6 +569,7 @@ class AsyncTubeSeek:
                 videos.extend(following.videos)
                 page = following
             result.videos = videos[:limit]
+            result._pending = videos[limit:]
             result.continuation = page.continuation
             result._fetch_next = page._fetch_next
             result._next_index = page._next_index

@@ -1,3 +1,4 @@
+#This file generate  by AI
 """Shared fixtures: realistic fake YouTube responses served through an ``httpx.MockTransport``.
 
 Nothing here touches the network. Every request made by the clients is recorded so tests can
@@ -1244,7 +1245,11 @@ class FakeYouTube:
         self.fail_next_with: List[Any] = []
         self.oembed_status = 200
         self.watch_pages: Dict[str, str] = {}
-        self.handle_ok = {"@LofiGirl"}  # GET /@handle pages that resolve to CHANNEL_D
+        # GET /@handle or /c/name pages that resolve to a channel id via <link rel="canonical">.
+        self.canonical_pages: Dict[str, str] = {
+            "/@LofiGirl": CHANNEL_D,
+            "/c/SomeName": CHANNEL_C,
+        }
 
         # Innertube continuation responses keyed by token.
         self.search_continuations = {
@@ -1306,16 +1311,15 @@ class FakeYouTube:
                     }
                 )
             return httpx.Response(self.oembed_status, text="not found")
-        if host == "www.youtube.com" and path.startswith("/@"):
-            if path.lstrip("/") in self.handle_ok:
-                return httpx.Response(
-                    200,
-                    text=(
-                        '<html><head><link rel="canonical" '
-                        f'href="https://www.youtube.com/channel/{CHANNEL_D}"></head></html>'
-                    ),
-                )
-            return httpx.Response(404, text="not found")
+        if host == "www.youtube.com" and path in self.canonical_pages:
+            channel_id = self.canonical_pages[path]
+            return httpx.Response(
+                200,
+                text=(
+                    '<html><head><link rel="canonical" '
+                    f'href="https://www.youtube.com/channel/{channel_id}"></head></html>'
+                ),
+            )
         return httpx.Response(404, text=f"unhandled request: {request.method} {request.url}")
 
     # ------------------------------------------------------------------ Innertube

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+#This file generate  by AI
 """Live self-check for tubeseek against the real (keyless) YouTube.
 
 Runs every public feature end-to-end through both the sync and async clients:
@@ -223,8 +224,18 @@ class LiveChecks:
             require(video.url == f"https://www.youtube.com/watch?v={video.id}", "video.url")
             require(video.video_id == video.id, "video.video_id alias")
             if video.duration is not None:
+                require(video.duration > 0, f"video {video.id} reported non-positive duration")
                 require(video.seconds == video.duration, "video.seconds alias")
                 require(video.timestamp == format_duration(video.duration), "video.timestamp")
+            if video.is_live and video.duration == 0:
+                raise AssertionError("live stream duration should be None, not 0")
+
+        results_data = results.to_dict()
+        require(
+            set(results_data) == {"items", "estimated", "has_more"},
+            "SearchResults.to_dict() keys mismatch",
+        )
+        require(len(results_data["items"]) == len(results), "SearchResults.to_dict() items mismatch")
         for channel in results.channels:
             require(bool(channel.title), "channel without title")
             require(channel.name == channel.title, "channel.name alias")
@@ -371,6 +382,35 @@ class LiveChecks:
             video.published_at is not None or video.published_text is not None,
             "missing published date",
         )
+        exported = video.to_dict()
+        require("raw" not in exported, "Video.to_dict() leaked raw")
+        require(not any(k.startswith("_") for k in exported), "Video.to_dict() leaked private keys")
+        for key in (
+            "url",
+            "short_url",
+            "embed_url",
+            "shorts_url",
+            "video_id",
+            "seconds",
+            "timestamp",
+            "duration_text",
+            "channel_id",
+            "channel_title",
+            "channel_url",
+            "thumbnail_url",
+            "comment_count",
+            "like_count",
+            "likes",
+            "genre",
+            "ago",
+            "image",
+            "author",
+        ):
+            require(key in exported, f"Video.to_dict() missing computed/None key {key!r}")
+        require(exported["url"] == video.url, "Video.to_dict() url mismatch")
+        require(exported["like_count"] == video.like_count, "Video.to_dict() like_count mismatch")
+        compact = video.to_dict(exclude_none=True)
+        require(all(value is not None for value in compact.values()), "exclude_none left None")
         self.state["video"] = video
         return describe_video(video)
 
@@ -464,13 +504,26 @@ class LiveChecks:
             channel.subscribers is None or channel.subscribers > 0,
             "channel subscriber count invalid",
         )
+        seen_urls = set()
+        for link in channel.links:
+            require(bool(link.title), "channel link missing title")
+            require(bool(link.url), "channel link missing url")
+            key = link.url.lower().replace("https://www.", "https://").replace("http://www.", "https://")
+            key = key.replace("https://", "http://").rstrip("/")
+            require(key not in seen_urls, f"duplicate channel link URL: {link.url}")
+            seen_urls.add(key)
+        channel_data = channel.to_dict()
+        require("raw" not in channel_data, "Channel.to_dict() leaked raw")
+        for key in ("name", "url", "handle_url", "thumbnail_url", "links", "video_count"):
+            require(key in channel_data, f"Channel.to_dict() missing {key!r}")
+        require(channel_data["url"] == channel.url, "Channel.to_dict() url mismatch")
         self.state["channel_id"] = channel.id
 
         by_id = self.yt.channel(channel.id)
         require(by_id.id == channel.id and by_id.title == channel.title, "channel(id) mismatch")
         return (
             f"id={channel.id} title={channel.title!r} "
-            f"subscribers={channel.subscribers} videos={channel.video_count}"
+            f"subscribers={channel.subscribers} videos={channel.video_count} links={len(channel.links)}"
         )
 
     def check_channel_tabs(self) -> str:
@@ -541,7 +594,7 @@ class LiveChecks:
             if video.index is not None:
                 require(video.index == index, f"playlist index {video.index} != {index}")
 
-        # Watch the next page if YouTube exposed a continuation.
+        # Watch the next page if YouTube exposed a continuation or leftover videos.
         page_info = "single page"
         if playlist.has_more:
             following = playlist.next_page()
@@ -556,6 +609,26 @@ class LiveChecks:
                 indexes = [v.index for v in following.videos if v.index is not None]
                 require(indexes == sorted(set(indexes)), "playlist continuation indexes not increasing")
             page_info = f"next page -> {len(following.videos)} more videos (first index={first_index})"
+
+        exported = playlist.to_dict()
+        require("continuation" not in exported, "Playlist.to_dict() leaked continuation")
+        for key in ("url", "list_id", "size", "has_more", "thumbnail_url", "videos"):
+            require(key in exported, f"Playlist.to_dict() missing {key!r}")
+
+        # limit=1 + next_page() must not skip the second video of the fetched page.
+        trimmed = self.yt.playlist(playlist_id, limit=1)
+        require(len(trimmed.videos) <= 1, "playlist limit=1 not respected")
+        if trimmed.videos and trimmed.has_more:
+            leftover = trimmed.next_page()
+            require(leftover is not None and len(leftover.videos) > 0, "trimmed playlist next_page")
+            first_seen = trimmed.videos[0].index
+            next_seen = leftover.videos[0].index
+            if first_seen is not None and next_seen is not None:
+                require(
+                    next_seen == first_seen + len(trimmed.videos),
+                    f"playlist limit=1 skipped videos: {first_seen} -> {next_seen}",
+                )
+            page_info += f"; limit=1 next index={next_seen}"
 
         by_url = self.yt.playlist(f"https://www.youtube.com/playlist?list={playlist_id}", limit=3)
         require(by_url.id == playlist_id and len(by_url.videos) <= 3, "playlist URL/limit lookup failed")
@@ -581,6 +654,11 @@ class LiveChecks:
         expect(InvalidInputError, lambda: self.yt.search("x", limit=-1))
         expect(InvalidInputError, lambda: self.yt.playlist("not a playlist!"))
         expect(InvalidInputError, lambda: self.yt.channel(""))
+        expect(NotFoundError, lambda: self.yt.channel("@this-handle-does-not-exist-xyz-123"))
+        expect(
+            NotFoundError,
+            lambda: self.yt.channel("this-channel-should-not-exist-xyz-123"),
+        )
 
         missing_id = "zzzzzzzzzzz"
         try:

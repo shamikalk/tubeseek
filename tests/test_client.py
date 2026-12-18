@@ -1,3 +1,4 @@
+#This file generate  by AI
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -575,31 +576,57 @@ def test_channel_by_url_handle_and_channel_url(fake, make_client):
 
 def test_channel_handle_falls_back_to_channel_search(fake, make_client):
     yt = make_client()
-    channel = yt.channel("@Missing")
-
-    # Handle page 404 -> search (type=channel) -> browse the first channel result.
+    # Handle page 404 -> search (type=channel) -> browse only when the handle matches.
+    channel = yt.channel("@ChannelC")
     assert channel.id == CHANNEL_C
     assert channel.title == "Channel C"
     assert [r.method for r in fake.requests] == ["GET", "POST", "POST"]
     search_post = posts_to(fake, "search")[0]
     payload = body_of(search_post)
-    assert payload["query"] == "Missing"
+    assert payload["query"] == "ChannelC"
     assert payload["params"] == encode_search_params(type="channel")
 
 
 def test_channel_by_name_and_custom_path(fake, make_client):
     yt = make_client()
-    channel = yt.channel("Some Channel Name")
+    channel = yt.channel("Channel C")
     assert channel.id == CHANNEL_C
     assert gets_to(fake, "www.youtube.com") == []
-    assert body_of(posts_to(fake, "search")[0])["query"] == "Some Channel Name"
+    assert body_of(posts_to(fake, "search")[0])["query"] == "Channel C"
 
     fake.requests.clear()
     channel = yt.channel("https://www.youtube.com/c/SomeName")
     assert channel.id == CHANNEL_C
     page_requests = gets_to(fake, "www.youtube.com")
     assert [str(r.url) for r in page_requests] == ["https://www.youtube.com/c/SomeName"]
-    assert body_of(posts_to(fake, "search")[0])["query"] == "SomeName"
+    # The custom path resolved canonically; no channel search was needed.
+    assert posts_to(fake, "search") == []
+    assert body_of(posts_to(fake, "browse")[0])["browseId"] == CHANNEL_C
+
+
+def test_channel_invalid_handles_and_names_raise_not_found(fake, make_client):
+    yt = make_client()
+    with pytest.raises(NotFoundError):
+        yt.channel("@this-handle-does-not-exist-xyz-123")
+    # GET handle page -> channel search -> no matching handle -> no browse.
+    assert [r.method for r in fake.requests] == ["GET", "POST"]
+
+    fake.requests.clear()
+    with pytest.raises(NotFoundError):
+        yt.channel("this-channel-should-not-exist-xyz-123")
+    assert [r.method for r in fake.requests] == ["POST"]
+    assert body_of(fake.requests[0])["params"] == encode_search_params(type="channel")
+
+    # A /c/ path that 404s can still resolve through search if a result matches exactly.
+    fake.requests.clear()
+    channel = yt.channel("https://www.youtube.com/c/ChannelC")
+    assert channel.id == CHANNEL_C
+    assert [r.method for r in fake.requests] == ["GET", "POST", "POST"]
+
+    fake.requests.clear()
+    with pytest.raises(NotFoundError):
+        yt.channel("https://www.youtube.com/c/NoSuchChannelName")
+    assert [r.method for r in fake.requests] == ["GET", "POST"]
 
 
 def test_channel_not_found(fake, make_client):
@@ -613,7 +640,7 @@ def test_channel_not_found(fake, make_client):
     fake.channel_search_response = SEARCH_CHANNELS
     fake.channel_browses[CHANNEL_C] = {}  # browse response without any channel data
     with pytest.raises(NotFoundError):
-        yt.channel("@Missing")
+        yt.channel("@ChannelC")
 
 
 def test_channel_videos_pagination(fake, make_client):
@@ -732,10 +759,17 @@ def test_playlist_limit(fake, make_client):
         "plvideo0004",
     ]
     assert [v.index for v in playlist.videos] == [0, 1, 2, 3]
-    assert playlist.has_more is False
+    # The trimmed fifth video from the second fetched page is kept, not skipped.
+    assert playlist.has_more is True
     assert playlist.continuation is None
-    assert playlist.next_page() is None
     assert len(posts_to(fake, "browse")) == 2
+    fake.requests.clear()
+    leftover = playlist.next_page()
+    assert [v.id for v in leftover] == ["plvideo0005"]
+    assert [v.index for v in leftover.videos] == [4]
+    assert leftover.has_more is False
+    assert leftover.next_page() is None
+    assert fake.requests == []  # served from the retained trimmed video, no network call
 
     fake.requests.clear()
     playlist = yt.playlist("PLtestplaylist001", limit=10)
@@ -749,16 +783,33 @@ def test_playlist_limit(fake, make_client):
     assert playlist.has_more is True
     assert playlist.continuation == "PLAYLIST_PAGE_2"
     assert len(posts_to(fake, "browse")) == 1
-    # The trimmed playlist can still continue: next_page() fetches the following page.
-    following = playlist.next_page()
-    assert [v.id for v in following.videos] == ["plvideo0003", "plvideo0004", "plvideo0005"]
-    assert [v.index for v in following.videos] == [2, 3, 4]
+    # next_page() first returns the leftover from the already-fetched page (no request) ...
+    fake.requests.clear()
+    second = playlist.next_page()
+    assert [v.id for v in second] == ["plvideo0002"]
+    assert [v.index for v in second.videos] == [1]
+    assert second.has_more is True
+    assert second.continuation == "PLAYLIST_PAGE_2"
+    assert fake.requests == []
+    # ... then fetches the continuation page.
+    third = second.next_page()
+    assert [v.id for v in third] == ["plvideo0003", "plvideo0004", "plvideo0005"]
+    assert [v.index for v in third.videos] == [2, 3, 4]
+    assert third.has_more is False
+    assert third.next_page() is None
+    [continuation_browse] = posts_to(fake, "browse")
+    assert body_of(continuation_browse)["continuation"] == "PLAYLIST_PAGE_2"
 
     fake.requests.clear()
     playlist = yt.playlist("PLtestplaylist001", limit=2)
     assert len(playlist.videos) == 2
     assert playlist.has_more is True
     assert len(posts_to(fake, "browse")) == 1
+    # The whole first page was returned, so the next page is the continuation page.
+    following = playlist.next_page()
+    assert [v.id for v in following] == ["plvideo0003", "plvideo0004", "plvideo0005"]
+    assert [v.index for v in following.videos] == [2, 3, 4]
+    assert following.has_more is False
 
     with pytest.raises(InvalidInputError):
         yt.playlist("PLtestplaylist001", limit=-1)

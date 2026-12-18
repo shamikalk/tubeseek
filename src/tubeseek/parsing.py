@@ -40,9 +40,7 @@ _DURATION_TEXT_RE = re.compile(r"^\d{1,3}(?::\d{2}){1,2}$")
 _COUNT_ONLY_RE = re.compile(r"^\d[\d.,]*\s*(?:[kmb]|thousand|million|billion)?$", re.IGNORECASE)
 
 
-# --------------------------------------------------------------------------- generic tree helpers
-
-
+#generic tree helpers
 def walk(obj: Any) -> Iterator[dict]:
     """Yield every dict inside ``obj`` (depth-first, document order)."""
     if isinstance(obj, dict):
@@ -154,9 +152,7 @@ def _estimated_results(data: Any) -> Optional[int]:
         return None
 
 
-# --------------------------------------------------------------------------- renderer parsers
-
-
+#renderer parsers
 def _channel_from_command(title: str, command: Optional[dict]) -> Optional[Channel]:
     """Build a Channel from an Innertube command that points at a channel."""
     if not isinstance(command, dict):
@@ -515,9 +511,7 @@ def parse_reel_item(renderer: dict) -> Optional[Video]:
     )
 
 
-# --------------------------------------------------------------------------- page parsers
-
-
+#page parsers
 def parse_items(data: Any, *, kinds: Optional[Tuple[str, ...]] = None) -> List[Any]:
     """Collect every result item (Video / Channel / Playlist) found anywhere in ``data``."""
     items: List[Any] = []
@@ -581,6 +575,12 @@ def parse_related_response(data: Any) -> Tuple[List[Video], Optional[str]]:
 
 
 _LINK_TITLES = {
+    "music.apple.com": "Apple Music",
+    "music.youtube.com": "YouTube Music",
+    "open.spotify.com": "Spotify",
+    "apps.apple.com": "App Store",
+    "play.google.com": "Google Play",
+    "store.steampowered.com": "Steam",
     "facebook.com": "Facebook",
     "instagram.com": "Instagram",
     "tiktok.com": "TikTok",
@@ -598,7 +598,17 @@ _LINK_TITLES = {
     "pinterest.com": "Pinterest",
     "github.com": "GitHub",
     "snapchat.com": "Snapchat",
+    "patreon.com": "Patreon",
+    "reddit.com": "Reddit",
+    "soundcloud.com": "SoundCloud",
+    "bandcamp.com": "Bandcamp",
+    "linktr.ee": "Linktree",
 }
+
+_DOMAIN_TITLE_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/:?#]\S*)?$",
+    re.IGNORECASE,
+)
 
 
 def _unwrap_redirect_url(url: Optional[str]) -> Optional[str]:
@@ -643,25 +653,75 @@ def _external_url_from_link(link_view: Any, display: Optional[str]) -> Optional[
     return None
 
 
-def _link_title_from_url(url: str) -> str:
+def _link_host(url: str) -> str:
     host = (urlparse(url).netloc or "").lower()
     if host.startswith("www."):
         host = host[4:]
+    return host
+
+
+def _known_link_title(url: str) -> Optional[str]:
+    host = _link_host(url)
     for domain, title in _LINK_TITLES.items():
         if host == domain or host.endswith("." + domain):
             return title
-    return host or url
+    return None
+
+
+def _link_title_from_url(url: str) -> str:
+    title = _known_link_title(url)
+    if title:
+        return title
+    return _link_host(url) or url
+
+
+def _prettified_display(display: Optional[str], url: str) -> str:
+    """Human-readable fallback label: brand name for known sites, else the display URL."""
+    mapped = _known_link_title(url)
+    if mapped:
+        return mapped
+    if display:
+        pretty = display.strip()
+        if "://" in pretty:
+            pretty = pretty.split("://", 1)[1]
+        if pretty.startswith("www."):
+            pretty = pretty[4:]
+        pretty = pretty.rstrip("/")
+        if pretty:
+            return pretty
+    return _link_title_from_url(url)
+
+
+def _looks_like_domain_title(title: str) -> bool:
+    text = title.strip()
+    return bool(text and " " not in text and _DOMAIN_TITLE_RE.match(text))
+
+
+def _url_key(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme and parsed.netloc:
+        host = (parsed.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = parsed.path.rstrip("/")
+        query = f"?{parsed.query}" if parsed.query else ""
+        return f"{host}{path}{query}"
+    return url.rstrip("/").lower()
 
 
 def _parse_channel_link(vm: Any) -> Optional[ChannelLink]:
     if not isinstance(vm, dict):
         return None
-    title = (text_of(vm.get("title")) or "").strip()
+    raw_title = (text_of(vm.get("title")) or "").strip()
     display_raw = text_of(vm.get("link")) if isinstance(vm.get("link"), dict) else None
     display = display_raw.strip() if isinstance(display_raw, str) and display_raw.strip() else None
     url = _external_url_from_link(vm.get("link"), display)
     if not url:
         return None
+    if raw_title and not _looks_like_domain_title(raw_title):
+        title = raw_title
+    else:
+        title = _prettified_display(display, url)
     favicon_url = None
     favicon = vm.get("favicon")
     sources = []
@@ -675,7 +735,7 @@ def _parse_channel_link(vm: Any) -> Optional[ChannelLink]:
         best = max(sources, key=lambda s: ((s.get("width") or 0) * (s.get("height") or 0), s.get("width") or 0))
         favicon_url = best.get("url")
     return ChannelLink(
-        title=title or _link_title_from_url(url),
+        title=title,
         url=url,
         display_url=display,
         favicon_url=favicon_url,
@@ -685,16 +745,21 @@ def _parse_channel_link(vm: Any) -> Optional[ChannelLink]:
 def parse_channel_links(data: Any) -> List[ChannelLink]:
     """Parse external links from a channel About-panel response.
 
-    Falls back to the channel home response's ``microformat`` ``sameAs`` URLs (title derived from
-    the domain) when no ``channelExternalLinkViewModel`` entries are present.
+    Links are de-duplicated by resolved URL (the first occurrence wins) and keep YouTube's order.
+    Falls back to the channel home response's ``microformat`` ``sameAs`` URLs when no
+    ``channelExternalLinkViewModel`` entries are present.
     """
     links: List[ChannelLink] = []
     seen = set()
     for vm in find_all(data, "channelExternalLinkViewModel"):
         link = _parse_channel_link(vm)
-        if link and (link.title, link.url) not in seen:
-            seen.add((link.title, link.url))
-            links.append(link)
+        if not link:
+            continue
+        key = _url_key(link.url)
+        if key in seen:
+            continue
+        seen.add(key)
+        links.append(link)
     if links:
         return links
 
@@ -705,11 +770,12 @@ def parse_channel_links(data: Any) -> List[ChannelLink]:
                 url = _unwrap_redirect_url(raw_url)
                 if not url:
                     continue
-                title = _link_title_from_url(url)
-                if (title, url) in seen:
+                key = _url_key(url)
+                if key in seen:
                     continue
-                seen.add((title, url))
+                seen.add(key)
                 display = raw_url.split("://", 1)[-1].rstrip("/")
+                title = _prettified_display(display, url)
                 links.append(ChannelLink(title=title, url=url, display_url=display))
             if links:
                 break
@@ -989,28 +1055,65 @@ def _handle_from_url(url: Any) -> Optional[str]:
 
 
 def _parse_captions(data: Any) -> List[Caption]:
-    """Parse ``captions.playerCaptionsTracklistRenderer.captionTracks`` if present."""
-    renderer = (data.get("captions") or {}).get("playerCaptionsTracklistRenderer") or {}
-    tracks = renderer.get("captionTracks") or []
+    """Parse caption tracks from ``playerCaptionsTracklistRenderer.captionTracks``.
+
+    YouTube may place the renderer at different depths depending on the response shape
+    (``/player``, watch-page ``ytInitialPlayerResponse``), so walk the tree. Caption tracks are
+    best-effort: current keyless responses frequently omit them entirely.
+    """
+    track_lists: List[List[Any]] = []
+    for node in walk(data):
+        renderer = node.get("playerCaptionsTracklistRenderer")
+        if isinstance(renderer, dict) and isinstance(renderer.get("captionTracks"), list):
+            track_lists.append(renderer["captionTracks"])
+    if not track_lists:
+        for node in walk(data):
+            tracks = node.get("captionTracks")
+            if isinstance(tracks, list):
+                track_lists.append(tracks)
+
     captions: List[Caption] = []
-    for track in tracks:
-        if not isinstance(track, dict):
-            continue
-        language = track.get("languageCode")
-        if not language:
-            continue
-        name = text_of(track.get("name")) or track.get("displayName")
-        kind = track.get("kind")
-        captions.append(
-            Caption(
-                language_code=str(language),
-                name=str(name) if name else None,
-                kind=str(kind) if kind else None,
-                is_auto_generated=(str(kind).lower() == "asr")
-                or ("auto-generated" in str(name).lower()),
-                url=track.get("baseUrl"),
+    seen = set()
+    for tracks in track_lists:
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+            language = (
+                track.get("languageCode")
+                or track.get("language_code")
+                or track.get("lang")
             )
-        )
+            if not language:
+                continue
+            name = (
+                text_of(track.get("name"))
+                or text_of(track.get("displayName"))
+                or text_of(track.get("languageName"))
+            )
+            kind = track.get("kind")
+            kind_text = str(kind) if kind else None
+            vss_id = str(track.get("vssId") or "")
+            url = track.get("baseUrl") or track.get("url")
+            language_code = str(language)
+            name_text = str(name) if name else None
+            is_auto = (
+                (kind_text or "").lower() == "asr"
+                or vss_id.lower().startswith("a.")
+                or (name_text is not None and "auto-generated" in name_text.lower())
+            )
+            key = (language_code, kind_text, str(url) if url else None)
+            if key in seen:
+                continue
+            seen.add(key)
+            captions.append(
+                Caption(
+                    language_code=language_code,
+                    name=name_text,
+                    kind=kind_text,
+                    is_auto_generated=is_auto,
+                    url=str(url) if url else None,
+                )
+            )
     return captions
 
 
@@ -1061,6 +1164,11 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
         and duration in (0, None)
         and not micro.get("uploadDate")
     )
+    # Live streams and upcoming premieres report lengthSeconds="0"; keep duration absent
+    # rather than 0 ("0:00" in duration_text).
+    if is_live or is_upcoming:
+        if duration is not None and duration <= 0:
+            duration = None
 
     description = details.get("shortDescription")
     if description is None:
@@ -1108,9 +1216,7 @@ def parse_player(data: Any, video_id: str) -> Optional[Video]:
     )
 
 
-# --------------------------------------------------------------------------- watch page fallback
-
-
+#watch page fallback
 def _scan_json_object(text: str, start: int) -> Optional[dict]:
     """Parse the JSON object that starts at ``text[start] == '{'``, honouring strings/escapes."""
     depth = 0
@@ -1225,6 +1331,7 @@ def parse_watch_initial_data(data: Any, video_id: str) -> Optional[Video]:
         published_text=published_text,
         description=description,
         comment_count=parse_comment_count(data),
+        captions=_parse_captions(data),
         raw=data,
     )
 
@@ -1249,6 +1356,8 @@ def _merge_video(primary: Video, extra: Optional[Video]) -> Video:
         primary.comment_count = extra.comment_count
     if not primary.thumbnails and extra.thumbnails:
         primary.thumbnails = extra.thumbnails
+    if not primary.captions and extra.captions:
+        primary.captions = extra.captions
     if primary.channel is None and extra.channel is not None:
         primary.channel = extra.channel
     elif primary.channel is not None and extra.channel is not None:

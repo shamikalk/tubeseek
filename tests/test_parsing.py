@@ -1,3 +1,4 @@
+#This file generate  by AI
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -718,9 +719,77 @@ def test_parse_channel_links_fallbacks_and_same_as():
     assert [(link.title, link.url, link.display_url) for link in fallback] == [
         ("Facebook", "https://www.facebook.com/X", "www.facebook.com/X"),
         ("X (Twitter)", "https://x.com/x", "x.com/x"),
-        ("example.org", "https://example.org/me", "example.org/me"),
+        ("example.org/me", "https://example.org/me", "example.org/me"),
+    ]
+    # sameAs links are deduplicated by resolved URL (www / trailing slash ignored), order kept.
+    home["microformat"]["microformatDataRenderer"]["channelProfileMicroformatDetails"][
+        "profilePage"
+    ]["mainEntity"]["sameAs"].append("https://facebook.com/X/")
+    fallback = parse_channel_links(home)
+    assert [link.url for link in fallback] == [
+        "https://www.facebook.com/X",
+        "https://x.com/x",
+        "https://example.org/me",
     ]
     assert parse_channel_links({}) == []
+
+
+def test_parse_channel_links_dedupes_and_uses_prettified_title_fallback():
+    def link_vm(title: str, display: str, url: str) -> dict:
+        return {
+            "channelExternalLinkViewModel": {
+                "title": {"content": title},
+                "link": {
+                    "content": display,
+                    "commandRuns": [
+                        {
+                            "onTap": {
+                                "innertubeCommand": {
+                                    "urlEndpoint": {"url": url}
+                                }
+                            }
+                        }
+                    ],
+                },
+            }
+        }
+
+    data = {
+        "links": [
+            link_vm(
+                "music.apple.com",
+                "music.apple.com/artist/123",
+                "https://www.music.apple.com/artist/123",
+            ),
+            # Same resolved URL in a different form -> duplicate dropped (first wins).
+            link_vm(
+                "music.apple.com",
+                "music.apple.com/artist/123/",
+                "https://music.apple.com/artist/123",
+            ),
+            link_vm(
+                "link.lofigirl.com",
+                "link.lofigirl.com/shop",
+                "https://link.lofigirl.com/shop",
+            ),
+            # Same domain, different path -> kept with a readable title including the path.
+            link_vm(
+                "link.lofigirl.com",
+                "link.lofigirl.com/music",
+                "https://link.lofigirl.com/music",
+            ),
+        ]
+    }
+    links = parse_channel_links(data)
+    assert [(link.title, link.url, link.display_url) for link in links] == [
+        (
+            "Apple Music",
+            "https://www.music.apple.com/artist/123",
+            "music.apple.com/artist/123",
+        ),
+        ("link.lofigirl.com/shop", "https://link.lofigirl.com/shop", "link.lofigirl.com/shop"),
+        ("link.lofigirl.com/music", "https://link.lofigirl.com/music", "link.lofigirl.com/music"),
+    ]
 
 
 def test_parse_channel_items_respects_kind():
@@ -877,7 +946,9 @@ def test_parse_player_full():
 def test_parse_player_live_and_fallbacks():
     live = parse_player(PLAYER_LIVE, "live0000001")
     assert live.is_live is True
-    assert live.duration == 0
+    # A running stream reports lengthSeconds="0"; duration/duration_text stay None, not "0:00".
+    assert live.duration is None
+    assert live.duration_text is None
     assert live.views == 5000
     assert live.published_at is None
     assert live.published_text is None
@@ -1058,6 +1129,75 @@ def test_parse_player_upcoming_broadcast_is_not_live():
     video = parse_player(data, "upcom000001")
     assert video.is_upcoming is True
     assert video.is_live is False
+    assert video.duration is None
+    assert video.duration_text is None
+
+
+def test_parse_player_nested_captions_variants_and_dedupe():
+    data = {
+        "videoDetails": {
+            "videoId": "v",
+            "title": "Title",
+            "lengthSeconds": "10",
+        },
+        "playerResponse": {
+            "captions": {
+                "playerCaptionsTracklistRenderer": {
+                    "captionTracks": [
+                        {
+                            "baseUrl": "https://www.youtube.com/api/timedtext?v=v&lang=en",
+                            "name": {"simpleText": "English"},
+                            "languageCode": "en",
+                            "vssId": ".en",
+                        },
+                        # Duplicate language/kind/url is dropped.
+                        {
+                            "baseUrl": "https://www.youtube.com/api/timedtext?v=v&lang=en",
+                            "name": {"runs": [{"text": "English"}]},
+                            "languageCode": "en",
+                            "vssId": ".en",
+                        },
+                        {
+                            "url": "https://www.youtube.com/api/timedtext?v=v&lang=si&kind=asr",
+                            "name": {"content": "Sinhala auto-generated"},
+                            "languageCode": "si",
+                            "kind": "asr",
+                        },
+                        {
+                            "baseUrl": "https://www.youtube.com/api/timedtext?v=v&lang=fr",
+                            "languageName": "French",
+                            "lang": "fr",
+                            "vssId": "a.fr",
+                        },
+                    ]
+                }
+            }
+        }
+    }
+    video = parse_player(data, "v")
+    assert [(c.language_code, c.name, c.kind, c.is_auto_generated, c.url) for c in video.captions] == [
+        (
+            "en",
+            "English",
+            None,
+            False,
+            "https://www.youtube.com/api/timedtext?v=v&lang=en",
+        ),
+        (
+            "si",
+            "Sinhala auto-generated",
+            "asr",
+            True,
+            "https://www.youtube.com/api/timedtext?v=v&lang=si&kind=asr",
+        ),
+        (
+            "fr",
+            "French",
+            None,
+            True,
+            "https://www.youtube.com/api/timedtext?v=v&lang=fr",
+        ),
+    ]
 
 
 def test_parse_player_top_level_playable_in_embed_wins():

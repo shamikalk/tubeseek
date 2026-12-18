@@ -1,3 +1,4 @@
+#This file generate  by AI
 import json
 from datetime import datetime, timezone
 
@@ -14,7 +15,9 @@ def make_video(video_id="vid00000001", **kwargs):
 def test_thumbnail_to_dict():
     thumb = Thumbnail(url="https://example.com/a.jpg", width=320, height=180)
     assert thumb.to_dict() == {"url": "https://example.com/a.jpg", "width": 320, "height": 180}
-    assert Thumbnail(url="x").to_dict() == {"url": "x"}
+    # None fields are retained by default so exported schemas stay stable.
+    assert Thumbnail(url="x").to_dict() == {"url": "x", "width": None, "height": None}
+    assert Thumbnail(url="x").to_dict(exclude_none=True) == {"url": "x"}
 
 
 def test_channel_urls_and_thumbnail():
@@ -115,23 +118,51 @@ def test_to_dict_excludes_raw_private_and_callable_fields():
     assert "raw" not in data
     assert data["id"] == "vid00000001"
     assert data["published_at"] == "2024-01-15T12:30:00+00:00"
-    assert data["channel"] == {
-        "id": "UC1",
-        "title": "Channel",
-        "handle": "@Channel",
-        "thumbnails": [],
-        "subscribers": 100,
-        "verified": False,
-        "links": [],
-    }
+    # Computed convenience properties and None fields are part of the exported schema.
+    assert data["like_count"] is None
+    assert data["comment_count"] is None
+    assert data["description"] is None
+    assert data["url"] == "https://www.youtube.com/watch?v=vid00000001"
+    assert data["video_id"] == "vid00000001"
+    assert data["channel_id"] == "UC1"
+    assert data["channel_title"] == "Channel"
+    assert data["channel_url"] == "https://www.youtube.com/channel/UC1"
+    assert data["thumbnail_url"] == "https://i.ytimg.com/vi/vid00000001/hqdefault.jpg"
+    assert data["duration_text"] is None
+    channel_payload = data["channel"]
+    assert channel_payload["id"] == "UC1"
+    assert channel_payload["title"] == "Channel"
+    assert channel_payload["handle"] == "@Channel"
+    assert channel_payload["thumbnails"] == []
+    assert channel_payload["subscribers"] == 100
+    assert channel_payload["subscribers_text"] is None
+    assert channel_payload["description"] is None
+    assert channel_payload["verified"] is False
+    assert channel_payload["links"] == []
+    assert channel_payload["name"] == "Channel"
+    assert channel_payload["url"] == "https://www.youtube.com/channel/UC1"
+    assert channel_payload["handle_url"] == "https://www.youtube.com/@Channel"
+    assert channel_payload["thumbnail"] is None
+    assert channel_payload["thumbnail_url"] is None
 
     # Fully JSON serialisable.
     json.dumps(data)
 
+    # exclude_none=True restores the old compact output (computed None fields too).
+    compact = video.to_dict(exclude_none=True)
+    assert "comment_count" not in compact
+    assert "like_count" not in compact
+    assert "duration_text" not in compact
+    assert "url" in compact
+    assert "subscribers_text" not in compact["channel"]
+    assert "description" not in compact["channel"]
+    assert "thumbnail" not in compact["channel"]
+
     channel_data = channel.to_dict()
     assert "raw" not in channel_data
-    assert "subscribers_text" not in channel_data
+    assert channel_data["subscribers_text"] is None
     assert channel_data["links"] == []
+    assert channel_data["name"] == "Channel"
 
 
 def test_channel_links_to_dict():
@@ -157,11 +188,20 @@ def test_channel_links_to_dict():
             "display_url": "facebook.com/SGMTunesFB",
             "favicon_url": "https://encrypted-tbn0.gstatic.com/favicon?size=64",
         },
-        {"title": "TikTok", "url": "https://www.tiktok.com/@sgmtunes"},
+        {
+            "title": "TikTok",
+            "url": "https://www.tiktok.com/@sgmtunes",
+            "display_url": None,
+            "favicon_url": None,
+        },
     ]
     json.dumps(data)
     assert channel.links[0].to_dict()["title"] == "Facebook"
     assert channel.links[0].display_url == "facebook.com/SGMTunesFB"
+    assert channel.links[1].to_dict(exclude_none=True) == {
+        "title": "TikTok",
+        "url": "https://www.tiktok.com/@sgmtunes",
+    }
 
 
 def test_to_dict_omits_playlist_callables_and_internal_fields():
@@ -181,9 +221,24 @@ def test_to_dict_omits_playlist_callables_and_internal_fields():
     assert "raw" not in data
     assert "_fetch_next" not in data
     assert "_next_index" not in data
+    # Pagination state is never leaked into exports.
+    assert "continuation" not in data
     assert data["videos"][0]["title"] == "Video"
     assert "raw" not in data["videos"][0]
-    assert data["continuation"] == "TOKEN"
+    assert data["description"] is None
+    assert data["channel"] is None
+    assert data["url"] == "https://www.youtube.com/playlist?list=PLabcdefghijklmnop"
+    assert data["list_id"] == "PLabcdefghijklmnop"
+    assert data["size"] == 1
+    assert data["has_more"] is True
+    assert data["author"] is None
+    assert data["image"] is None
+    assert data["thumbnail"] is None
+    assert data["thumbnail_url"] is None
+    compact = playlist.to_dict(exclude_none=True)
+    assert "continuation" not in compact
+    assert "description" not in compact
+    assert "thumbnail" not in compact
     json.dumps(data)
 
 
@@ -196,9 +251,127 @@ def test_to_jsonable_handles_dicts_lists_tuples_and_skips_private_keys():
             "nested": {"b": [Thumbnail(url="u"), (1, 2)]},
         }
     )
-    assert result == {"a": 1, "nested": {"b": [{"url": "u"}, [1, 2]]}}
+    assert result == {
+        "a": 1,
+        "nested": {"b": [{"url": "u", "width": None, "height": None}, [1, 2]]},
+    }
+    assert _to_jsonable(
+        {"nested": {"b": [Thumbnail(url="u"), (1, 2)]}, "none": None},
+        exclude_none=True,
+    ) == {"nested": {"b": [{"url": "u"}, [1, 2]]}}
     assert _to_jsonable("plain") == "plain"
     assert _to_jsonable(None) is None
+
+
+def test_video_to_dict_includes_all_documented_computed_fields():
+    channel = Channel(id="UC1", title="Channel", handle="@Channel")
+    video = make_video(
+        "dQw4w9WgXcQ",
+        channel=channel,
+        duration=125,
+        views=1000,
+        published_text="2 days ago",
+        published_at=datetime(2024, 1, 15, 12, 30, tzinfo=timezone.utc),
+        category="Music",
+        like_count=42,
+        comment_count=7,
+    )
+    data = video.to_dict()
+    assert data["url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert data["short_url"] == "https://youtu.be/dQw4w9WgXcQ"
+    assert data["embed_url"] == "https://www.youtube.com/embed/dQw4w9WgXcQ"
+    assert data["shorts_url"] == "https://www.youtube.com/shorts/dQw4w9WgXcQ"
+    assert data["video_id"] == "dQw4w9WgXcQ"
+    assert data["seconds"] == 125
+    assert data["timestamp"] == "2:05"
+    assert data["duration_text"] == "2:05"
+    assert data["ago"] == "2 days ago"
+    assert data["upload_date"] == "2024-01-15T12:30:00+00:00"
+    assert data["image"] == data["thumbnail_url"] == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    assert data["thumbnail"]["url"] == data["thumbnail_url"]
+    assert data["author"] == data["channel"]
+    assert data["likes"] == data["like_count"] == 42
+    assert data["genre"] == "music"
+    assert data["channel_id"] == "UC1"
+    assert data["channel_title"] == "Channel"
+    assert data["channel_url"] == "https://www.youtube.com/channel/UC1"
+    assert data["comment_count"] == 7
+    json.dumps(data)
+
+    full_channel = Channel(id="UC1", title="Channel", handle="@Channel", subscribers=10)
+    channel_data = full_channel.to_dict()
+    assert channel_data["name"] == "Channel"
+    assert channel_data["url"] == "https://www.youtube.com/channel/UC1"
+    assert channel_data["handle_url"] == "https://www.youtube.com/@Channel"
+    assert channel_data["thumbnail"] is None
+    assert channel_data["thumbnail_url"] is None
+    assert channel_data["description"] is None
+    assert "description" not in full_channel.to_dict(exclude_none=True)
+
+
+def test_playlist_pending_videos_are_returned_by_next_page():
+    calls = []
+
+    def fetch(token, start_index):
+        calls.append((token, start_index))
+        return Playlist(id="PL1", title="P", videos=[make_video("v4")])
+
+    pending = [make_video("v3")]
+    playlist = Playlist(
+        id="PL1",
+        title="P",
+        videos=[make_video("v1"), make_video("v2")],
+        continuation="NEXT",
+        _fetch_next=fetch,
+        _next_index=3,
+        _pending=pending,
+    )
+    assert playlist.has_more is True
+    following = playlist.next_page()
+    assert [v.id for v in following] == ["v3"]
+    assert calls == []
+    assert following.has_more is True
+    assert following.continuation == "NEXT"
+    assert following._pending == []
+    # After the leftover is handed out, the continuation fetch resumes at the right index.
+    last = following.next_page()
+    assert [v.id for v in last] == ["v4"]
+    assert calls == [("NEXT", 3)]
+
+
+def test_video_duration_text_for_live_streams():
+    assert make_video("live", is_live=True, duration=0).duration_text is None
+    assert make_video("live", is_live=True, duration=None).duration_text is None
+    assert make_video("live", is_live=True, duration=3661).duration_text == "1:01:01"
+    assert make_video("vod", duration=0).duration_text == "0:00"
+    data = make_video("live", is_live=True, duration=0).to_dict()
+    assert data["duration"] == 0
+    assert data["duration_text"] is None
+
+
+def test_page_and_search_results_to_dict():
+    first = make_video("v1")
+    channel = Channel(id="UC1", title="Channel")
+    results = SearchResults(
+        [first, channel],
+        continuation="NEXT",
+        estimated=42,
+        fetch_next=lambda token: None,
+    )
+    data = results.to_dict()
+    assert set(data) == {"items", "estimated", "has_more"}
+    assert data["items"][0]["id"] == "v1"
+    assert data["items"][0]["url"] == "https://www.youtube.com/watch?v=v1"
+    assert data["items"][1]["title"] == "Channel"
+    assert data["estimated"] == 42
+    assert data["has_more"] is True
+    json.dumps(data)
+
+    empty = Page([]).to_dict()
+    assert empty == {"items": [], "estimated": None, "has_more": False}
+    compact = Page([]).to_dict(exclude_none=True)
+    assert compact == {"items": [], "has_more": False}
+    assert "continuation" not in data
 
 
 # --------------------------------------------------------------------------- Page / SearchResults

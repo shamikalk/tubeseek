@@ -1,3 +1,4 @@
+#This file generate  by AI
 import asyncio
 import json
 from datetime import datetime, timezone
@@ -416,21 +417,33 @@ def test_async_channel(fake, make_async):
         assert [endpoint_of(r) for r in fake.requests] == ["browse", "browse"]
         assert [link.title for link in again.links] == ["Facebook", "Instagram", "TikTok"]
 
-        # Handle page 404 -> channel search fallback.
+        # Handle page 404 -> channel search fallback only accepts a matching handle.
         fake.requests.clear()
-        channel = await yt.channel("@Missing")
+        channel = await yt.channel("@ChannelC")
         assert channel.id == CHANNEL_C
         assert [r.method for r in fake.requests] == ["GET", "POST", "POST"]
         assert body_of(posts_to(fake, "search")[0])["params"] == encode_search_params(type="channel")
 
+        # Unrelated handles and nonsense plain names raise NotFoundError.
+        fake.requests.clear()
+        with pytest.raises(NotFoundError):
+            await yt.channel("@this-handle-does-not-exist-xyz-123")
+        assert [r.method for r in fake.requests] == ["GET", "POST"]
+
+        fake.requests.clear()
+        with pytest.raises(NotFoundError):
+            await yt.channel("this-channel-should-not-exist-xyz-123")
+        assert [r.method for r in fake.requests] == ["POST"]
+
         # Plain name and /c/ path also go through search.
         fake.requests.clear()
-        assert (await yt.channel("Some Channel")).id == CHANNEL_C
+        assert (await yt.channel("Channel C")).id == CHANNEL_C
         assert gets_to(fake, "www.youtube.com") == []
 
         fake.requests.clear()
         assert (await yt.channel("https://www.youtube.com/c/SomeName")).id == CHANNEL_C
         assert str(gets_to(fake, "www.youtube.com")[0].url) == "https://www.youtube.com/c/SomeName"
+        assert posts_to(fake, "search") == []
 
         # Not found: empty search results / empty browse payload.
         fake.channel_search_response = {"contents": {}}
@@ -439,7 +452,7 @@ def test_async_channel(fake, make_async):
         fake.channel_search_response = SEARCH_CHANNELS
         fake.channel_browses[CHANNEL_C] = {}
         with pytest.raises(NotFoundError):
-            await yt.channel("@Missing")
+            await yt.channel("@ChannelC")
 
     run(main())
 
@@ -531,10 +544,17 @@ def test_async_playlist_limit_and_errors(fake, make_async):
             "plvideo0004",
         ]
         assert [v.index for v in playlist.videos] == [0, 1, 2, 3]
-        assert playlist.has_more is False
+        # The trimmed leftover video stays reachable via next_page() without a request.
+        assert playlist.has_more is True
         assert playlist.continuation is None
-        assert await playlist.next_page() is None
         assert len(posts_to(fake, "browse")) == 2
+        fake.requests.clear()
+        leftover = await playlist.next_page()
+        assert [v.id for v in leftover] == ["plvideo0005"]
+        assert [v.index for v in leftover.videos] == [4]
+        assert leftover.has_more is False
+        assert await leftover.next_page() is None
+        assert fake.requests == []
 
         fake.requests.clear()
         playlist = await yt.playlist("PLtestplaylist001", limit=10)
@@ -547,8 +567,20 @@ def test_async_playlist_limit_and_errors(fake, make_async):
         assert [v.id for v in playlist] == ["plvideo0001"]
         assert playlist.has_more is True
         assert len(posts_to(fake, "browse")) == 1
-        following = await playlist.next_page()
-        assert [v.id for v in following] == ["plvideo0003", "plvideo0004", "plvideo0005"]
+        fake.requests.clear()
+        second = await playlist.next_page()
+        assert [v.id for v in second] == ["plvideo0002"]
+        assert [v.index for v in second.videos] == [1]
+        assert second.has_more is True
+        assert second.continuation == "PLAYLIST_PAGE_2"
+        assert fake.requests == []
+        third = await second.next_page()
+        assert [v.id for v in third] == ["plvideo0003", "plvideo0004", "plvideo0005"]
+        assert [v.index for v in third.videos] == [2, 3, 4]
+        assert third.has_more is False
+        assert await third.next_page() is None
+        [continuation_browse] = posts_to(fake, "browse")
+        assert body_of(continuation_browse)["continuation"] == "PLAYLIST_PAGE_2"
 
         with pytest.raises(NotFoundError):
             await yt.playlist("PLemptyplaylist1")
