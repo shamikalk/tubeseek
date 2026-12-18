@@ -4,6 +4,58 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-18
+
+Developer-feedback release: fixes pagination data loss, JSON export gaps, channel validation,
+caption handling, live durations and documentation mismatches.
+
+### Added
+
+- `Page.to_dict()` / `SearchResults.to_dict()` returning `items`, `estimated` and `has_more`;
+  `SearchResults` and `Page` now export like every other model.
+- `to_dict(*, exclude_none=False)` on all models, plus computed properties in exported
+  dictionaries. `None` fields are retained by default so JSON schemas stay stable; pass
+  `exclude_none=True` for the previous compact output.
+- `scripts/live_check.py` now also checks playlist `limit` + `next_page()` leftovers,
+  strict channel resolution, `to_dict()` completeness and channel link quality.
+
+### Changed
+
+- README now documents `limit` on `search()` as counting all mixed items (videos, Shorts,
+  channels, playlists) and points to `type="video"` / `search_videos(..., include_shorts=False)`
+  for counting regular videos. `search_videos()`, `search_channels()` and `search_playlists()`
+  return types are explicit.
+- Added a README "Listing vs detail" table: search listings have no likes, Shorts cards may
+  omit channel/duration, search channel results are lightweight (`video_count=None`, `links=[]`)
+  and search groups can be empty; call `video(id)` / `channel(id)` for full metadata.
+- Captions documentation is now honest: caption parsing is best-effort and `video.captions`
+  may be empty because current keyless player/watch responses often omit caption tracks.
+  The parser now handles nested/variant `captionTracks` shapes and de-duplicates tracks.
+- Live/upcoming streams that report `lengthSeconds="0"` expose `duration=None` and
+  `duration_text=None` instead of `"0:00"`; README explains search "watching now" vs
+  `video()` total-view differences.
+- Channel lookup documentation explains strict validation: handles/URLs must resolve
+  canonically or match an exact handle/title, and plain names use a relevance-checked search.
+- Channel links are de-duplicated by resolved URL (ignoring `www.`/trailing slash), preserve
+  order, and replace domain-only titles with brand names or prettified display URLs.
+- README notes YouTube's suggestion service may ignore `language=`/`region=` (`hl`/`gl`).
+
+### Fixed
+
+- `playlist(..., limit=N).next_page()` no longer skips videos trimmed from fetched pages
+  (sync and async): leftover videos from the fetched page are returned first, without another
+  request, before the following continuation page.
+- `Video.to_dict()` now includes all documented computed fields (`url`, `short_url`,
+  `embed_url`, `shorts_url`, `video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`,
+  `likes`, `genre`, `channel_id`, `channel_title`, `channel_url`, `thumbnail`,
+  `thumbnail_url`, `duration_text`), and `Channel` / `Playlist` include their computed fields.
+  `Playlist.to_dict()` no longer leaks the internal `continuation` pagination token.
+- Invalid `@handle` / URL channel references (and nonsense plain names) now raise
+  `NotFoundError` instead of returning an unrelated channel from a fuzzy search; fallback
+  search only accepts exact handle/title matches.
+- Playlist `limit` + pagination now matches the documented behavior in both sync and async
+  clients.
+
 ## [0.2.0] - 2026-12-17
 
 Big refactor: `tubeseek` is now fully keyless (no YouTube API key at all), with grouped
@@ -94,5 +146,6 @@ Initial release.
   `parse_channel_ref`, `parse_count`, `parse_duration`, `format_duration`.
 - Full type hints (`py.typed`) and support for Python 3.9+.
 
+[0.2.1]: https://github.com/shamikalk/tubeseek/releases/tag/v0.2.1
 [0.2.0]: https://github.com/shamikalk/tubeseek/releases/tag/v0.2.0
 [0.1.0]: https://github.com/shamikalk/tubeseek/releases/tag/v0.1.0
