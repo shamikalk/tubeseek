@@ -35,12 +35,12 @@
 ## ✨ Features
 
 - **No API key — ever** — talks to YouTube's public web (Innertube) endpoints; there is no key, account, quota or backend switch to configure.
-- **Grouped results and rich models** — search results expose `.videos`, `.live`, `.shorts`, `.playlists`/`.lists`, `.channels`/`.accounts` and `.all`; video and playlist objects carry `video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`, `likes`, `genre`, `list_id`, `size` and more.
+- **Grouped results and rich models** — search results expose `.videos`, `.live`, `.shorts`, `.playlists`/`.lists`, `.channels`/`.accounts` and `.all`; video and playlist objects carry `video_id`, `seconds`, `timestamp`, `ago`, `image`, `author`, `likes`, `genre`, `list_id`, `size` and more. Some fields are only available from detail calls — see [Listing vs detail](#listing-vs-detail).
 - **Full search** — filter by type, sort order, upload date, duration and features (HD, 4K, subtitles, live, HDR and more).
-- **Complete video metadata** — `video(id)` returns everything obtainable for a video: description, keywords, category, exact dates, views, likes, comment count, channel (with handle), thumbnails, captions, available countries and safety/unlisted/embeddable flags. When YouTube blocks the player endpoint, the public watch page is parsed instead, with oEmbed as a last resort. `comment_count` is also filled in for videos returned by search, channel tabs, playlists and related videos.
+- **Complete video metadata** — `video(id)` returns everything obtainable for a video: description, keywords, category, exact dates, views, likes, comment count, channel (with handle), thumbnails, caption tracks when YouTube supplies them, available countries and safety/unlisted/embeddable flags. When YouTube blocks the player endpoint, the public watch page is parsed instead, with oEmbed as a last resort. `comment_count` is also filled in for videos returned by search, channel tabs, playlists and related videos.
 - **Shorts, suggestions and related videos** — everything the YouTube UI offers, available as Python objects.
 - **Sync and async** — `TubeSeek` and `AsyncTubeSeek` share the same methods, arguments and models.
-- **Pagination built in** — `next_page()`, `has_more`, `collect(limit=...)` or an automatic `limit=`.
+- **Pagination built in** — `next_page()`, `has_more`, `collect(limit=...)` or an automatic `limit=`. A `limit` that trims a playlist page keeps the unreturned videos for `next_page()` so nothing is skipped.
 - **Typed and lightweight** — full type hints, ships `py.typed`, and depends only on [`httpx`](https://www.python-httpx.org/).
 - **Clean errors** — a small, documented exception hierarchy instead of raw HTTP failures.
 
@@ -116,32 +116,50 @@ with TubeSeek(language="en", region="US") as yt:
     print(page.has_more)
     more = page.next_page()          # SearchResults or None
 
-    # Automatically paginate up to N results.
+    # Automatically paginate up to N mixed results.
+    # NOTE: limit= counts every item in the stream (regular videos, Shorts, channels,
+    # playlists). It is not a count of regular videos.
     top = yt.search("lofi hip hop", limit=50)
     for video in top.videos:         # regular videos (Shorts are in .shorts)
         print(video.title, video.views, video.published_text)
 
+    # To count only regular videos, exclude Shorts (or use type="video"):
+    top_videos = yt.search_videos("lofi hip hop", include_shorts=False, limit=50)
+
     # Collect everything from an existing page.
     everything = page.collect(limit=100)   # list of Video / Channel / Playlist
 
-    # Dedicated helpers
-    videos = yt.search_videos("python tutorial", sort="popularity", limit=5)
-    channels = yt.search_channels("lofi girl", limit=3)
-    playlists = yt.search_playlists("lofi", limit=3)
+    # Dedicated helpers all return a SearchResults object (use .videos / .channels /
+    # .playlists, or iterate it directly), not a plain list.
+    videos = yt.search_videos("python tutorial", sort="popularity", limit=5)  # .videos
+    channels = yt.search_channels("lofi girl", limit=3)                      # .channels
+    playlists = yt.search_playlists("lofi", limit=3)                         # .playlists
 
     # Mixed results: iterate directly or use typed accessors.
     for item in yt.search("rust programming", limit=10):
         print(type(item).__name__, item.title)
 
-    # Grouped results
+    # Grouped results (any group may be empty depending on what YouTube returns
+    # for that query; use the dedicated search helpers above to query a type explicitly).
     results = yt.search("lofi hip hop")
     results.videos      # regular videos (live/upcoming streams are included too)
     results.live        # live + upcoming streams only (also present in .videos)
     results.shorts      # Shorts
     results.playlists   # alias: results.lists
-    results.channels    # alias: results.accounts
+    results.channels    # alias: results.accounts; lightweight (see Listing vs detail)
     results.all         # every item, in YouTube's order
 ```
+
+### Listing vs detail
+
+YouTube returns different fields depending on which endpoint a result came from:
+
+| Source | What you get |
+| --- | --- |
+| `search()`, `search_videos()`, `search_channels()`, `search_playlists()`, `related()`, `channel_videos()`, `channel_shorts()`, `channel_playlists()`, `playlist()` listings | Title, channel (when shown), duration (when shown), views/`views_text`, `published_text`/`published_at`, badges, and `comment_count` (when `comment_counts=True`). **`like_count` is `None`** because listings do not include likes. **Shorts from search/Shorts shelves may have `channel`, `channel_title`, `duration` and `duration_text` set to `None`**. Channels in search results are lightweight: `video_count` is often `None` and `links` is `[]`. |
+| `video(id)` | Full metadata: `like_count`, `description`, `keywords`, `category`, exact dates, available countries, family-safe/unlisted/embeddable flags, and `captions` when YouTube supplies caption tracks. Live-stream metadata can differ from the search card (see [Videos](#videos)). |
+| `channel(id_or_ref)` | Full channel details, including `video_count`, `subscribers`, `thumbnail_url` and `links` from the About/Info panel. Call `yt.channel(search_channel.id)` to expand a lightweight channel from `search_channels()` / `search().channels`. |
+| `playlist(id_or_url)` | Playlist metadata and the loaded `videos` (first page, or `limit` videos). |
 
 ### Search filters
 
@@ -205,7 +223,9 @@ A `Video` exposes `url`, `short_url`, `embed_url`, `shorts_url`, `duration_text`
 
 **Getting the data:** `video()` first asks YouTube's player endpoint. YouTube frequently answers that endpoint with a sign-in/bot check for regular browsers, so if no metadata comes back the public watch page is fetched and its `ytInitialPlayerResponse` / `ytInitialData` blobs are parsed instead. If even the watch page is unavailable, oEmbed metadata (title, author, thumbnail) is returned as a last resort; if everything fails, `VideoUnavailableError` is raised.
 
-Each entry in `video.captions` is a `Caption` with `language_code`, `name`, `kind`, `is_auto_generated` and `url`.
+Each entry in `video.captions` is a `Caption` with `language_code`, `name`, `kind`, `is_auto_generated` and `url`. Captions are **best-effort**: the parser understands the usual `captionTracks` structures when YouTube includes them, but YouTube's current keyless player/watch responses often omit caption tracks entirely, so `video.captions` may legitimately be `[]`.
+
+**Live streams:** YouTube sometimes reports a running live stream with `lengthSeconds="0"`. `video()` keeps `duration`/`duration_text` as `None` in that case instead of showing `"0:00"`. Search cards for live streams may show a "watching now" count while `video()` reports total views (so the two numbers can differ a lot), and live streams commonly have no `comment_count` (`None`). Upcoming premieres follow the same `duration=None` rule when no length is available.
 
 `video.comment_count` is the number of comments shown by YouTube (large counts are rounded by YouTube, e.g. `"2.4M"` becomes `2400000`). YouTube's search, channel-tab and playlist listings do not include comment counts, so with the default `comment_counts=True` the library fetches each video's watch-next (`/next`) response — one extra request per video, run in parallel — and fills `comment_count` for `video()`, `search()`, `channel_videos()`, `channel_shorts()`, `playlist()` and `related()` results too. Create the client with `TubeSeek(comment_counts=False)` to skip those extra requests (`comment_count` stays `None`). Live/upcoming streams and videos with comments turned off may have no count (`None`).
 
@@ -227,6 +247,12 @@ page = yt.related("QHGrpDSp-1Y", include_shorts=True)
 - a handle (`@LofiGirl`)
 - a channel URL (`https://www.youtube.com/@LofiGirl`, `/channel/UC...`, `/c/Name`, `/user/Name`)
 - a plain channel name (`"Lofi Girl"`) — resolved with a channel search
+
+Resolution is validated: handles and URLs must resolve canonically or match an exact handle/title in channel search results; otherwise `channel()` raises `NotFoundError` instead of returning an unrelated channel. Plain names use a channel search with a relevance check (token/compact-name match), so nonsense names raise `NotFoundError`, while valid plain names pick the best matching result.
+
+Search channel results from `search_channels()` or `search().channels` are lightweight (`video_count` is often `None`, `links` is `[]`). Call `yt.channel(channel.id)` for the full details and About links.
+
+`Channel.links` comes from the channel's About/Info panel and is de-duplicated by resolved URL while keeping YouTube's order; domain-only titles are replaced with a readable brand name or the display URL (for example `music.apple.com/...` → `"Apple Music"`, `link.example.com/shop` → `"link.example.com/shop"`).
 
 ```python
 channel = yt.channel("@LofiGirl")
@@ -272,12 +298,16 @@ while playlist.has_more:
 first_10 = yt.playlist("PLD4WCKZfeUfs", limit=10)
 ```
 
+`playlist(..., limit=N)` returns the first `N` videos. If `N` trims a page that was already fetched, the unreturned videos from that page are kept: the next `playlist.next_page()` returns them first (without another network request), then continues with the following pages. `Playlist.next_page()` returns a new `Playlist` sharing the same metadata.
+
 ### Suggestions
 
 ```python
 yt.suggest("lofi")
 # ['lofi', 'lofi coffee shop', 'lofi fireplace', ...]
 ```
+
+`language=` and `region=` are sent to YouTube's suggestion service as `hl`/`gl`, but YouTube may ignore them and return suggestions in another language (for example English even with `language="si", region="LK"`).
 
 ### Async in depth
 
@@ -356,18 +386,18 @@ Transient failures (HTTP 429/5xx and network errors) are retried with exponentia
 
 | Method | Description |
 | --- | --- |
-| `search(query, *, type="all", sort="relevance", date=None, duration=None, features=None, limit=None, include_shorts=True)` | Search YouTube. Returns `SearchResults` with `.videos`, `.live`, `.shorts`, `.channels`/`.accounts`, `.playlists`/`.lists` and `.all`. |
-| `search_videos(query, **filters)` | Search only videos. |
-| `search_channels(query, *, limit=None)` | Search only channels. |
-| `search_playlists(query, *, limit=None)` | Search only playlists. |
+| `search(query, *, type="all", sort="relevance", date=None, duration=None, features=None, limit=None, include_shorts=True)` | Search YouTube. Returns `SearchResults` with `.videos`, `.live`, `.shorts`, `.channels`/`.accounts`, `.playlists`/`.lists` and `.all`. `limit` counts all items in the mixed stream; use `type="video"` and/or `include_shorts=False` to count regular videos. |
+| `search_videos(query, **filters)` | Search only regular videos (`type="video"`). Returns `SearchResults` (use `.videos` or iterate); Shorts are included unless `include_shorts=False`. |
+| `search_channels(query, *, limit=None)` | Search only channels. Returns `SearchResults` (use `.channels`); channel objects are lightweight — call `channel(id)` for full details. |
+| `search_playlists(query, *, limit=None)` | Search only playlists. Returns `SearchResults` (use `.playlists`). |
 | `video(video)` | Full details for a video id or URL (player → watch page → oEmbed fallback chain). |
 | `related(video, *, limit=None, include_shorts=False)` | Related videos as `Page[Video]`. |
-| `channel(channel)` | Channel by id, handle, URL or name. |
+| `channel(channel)` | Channel by id, handle, URL or plain name; validated resolution raises `NotFoundError` for unmatched handles/URLs or nonsense names. |
 | `channel_videos(channel, *, limit=None)` | Uploaded videos as `Page[Video]`. |
 | `channel_shorts(channel, *, limit=None)` | Uploaded Shorts as `Page[Video]`. |
 | `channel_playlists(channel, *, limit=None)` | Public playlists as `Page[Playlist]`. |
-| `playlist(playlist, *, limit=None)` | Playlist metadata and videos. |
-| `suggest(query, *, language=None, region=None)` | Autocomplete suggestions as a list of strings. |
+| `playlist(playlist, *, limit=None)` | Playlist metadata and videos; leftover videos trimmed by `limit` are kept for `next_page()`. |
+| `suggest(query, *, language=None, region=None)` | Autocomplete suggestions as a list of strings. Localization (`language`/`region`) is passed to YouTube but may be ignored by its suggestion service. |
 
 ## 🧩 Models
 
@@ -379,12 +409,22 @@ Transient failures (HTTP 429/5xx and network errors) are retried with exponentia
 | `Playlist` | `id` (`list_id`), `title`, `channel` (`author`), `thumbnails`, `video_count` (`size`), `video_count_text`, `views`, `views_text`, `updated_text`, `description`, `videos`, `has_more`, `next_page()`, `url`, `channel_id`, `channel_title`, `thumbnail_url` (`image`) |
 | `Thumbnail` | `url`, `width`, `height` |
 | `Caption` | `language_code`, `name`, `kind`, `is_auto_generated`, `url` |
-| `Page` / `AsyncPage` | List-like over `items`; `continuation`, `estimated`, `has_more`, `next_page()`, `collect()` |
+| `Page` / `AsyncPage` | List-like over `items`; `continuation`, `estimated`, `has_more`, `next_page()`, `collect()`, `to_dict()` |
 | `SearchResults` / `AsyncSearchResults` | `Page` with `.videos`, `.live`, `.shorts`, `.channels`/`.accounts`, `.playlists`/`.lists` and `.all` |
 
 - Pages behave like lists: `len(page)`, `page[0]`, `for item in page`.
-- Every model has `to_dict()` (JSON-friendly: datetimes become ISO strings; `raw` payloads, private and callable fields are omitted).
+- Every model has `to_dict(*, exclude_none=False)` (JSON-friendly: datetimes become ISO strings; `raw` payloads, private and callable fields are omitted):
+  - Documented computed properties are included (for example `Video.url`, `short_url`, `embed_url`, `shorts_url`, `video_id`, `seconds`, `timestamp`, `duration_text`, `channel_title`, `channel_url`, `thumbnail_url`; `Channel.name`, `url`, `handle_url`, `thumbnail_url`; `Playlist.url`, `list_id`, `size`, `channel_title`, `thumbnail_url`, `has_more`).
+  - Fields whose value is `None` are kept as `null` by default so exported JSON schemas stay stable. Pass `exclude_none=True` for the compact form.
+  - `Playlist.to_dict()` excludes the internal pagination `continuation` token; `SearchResults.to_dict()` / `Page.to_dict()` return `items`, `estimated` and `has_more`.
 - The original YouTube JSON for an item is available as `.raw` when you need a field that is not modelled.
+
+```python
+video_data = video.to_dict()                 # computed + None fields included
+video.to_dict(exclude_none=True)             # compact export without null fields
+results.to_dict()                            # {"items": [...], "estimated": ..., "has_more": ...}
+playlist.to_dict()                           # no "continuation" key
+```
 
 ### Helpers
 
@@ -416,6 +456,15 @@ YouTube changes its internal response format from time to time. Please open an i
 
 **Why is `sort="date"` rejected?**
 YouTube removed upload-date sorting from web search. Use `date="today" | "week" | "month" | "year"` to filter by recency.
+
+**Why is `like_count` `None` in search results / why does a Short have no channel or duration?**
+Search and listing responses do not include likes, and Shorts cards may omit the channel and duration. Those fields are populated by `video(id)` where YouTube provides them. See [Listing vs detail](#listing-vs-detail).
+
+**Why is `video.captions` empty?**
+Caption tracks are best-effort. YouTube's current keyless player/watch responses frequently omit `captionTracks`; when tracks are present they are parsed into `Caption` objects.
+
+**Why does `channel("@handle")` raise `NotFoundError`?**
+The handle or URL could not be verified as that channel (canonical page 404 and no exact handle/title match in channel search). tubeseek no longer returns the first fuzzy search result for an unmatched handle. Plain channel names are still resolved with a relevance-checked channel search.
 
 **Why does `TubeSeek(api_key=...)` or `TubeSeek(backend=...)` raise `TypeError`?**
 The API-key / Data API backend was removed in 0.2.0 — everything is keyless now, so those arguments no longer exist. Likewise `trending()` is gone.
